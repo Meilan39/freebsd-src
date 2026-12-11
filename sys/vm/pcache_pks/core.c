@@ -122,6 +122,7 @@ pcache_pks_init(void *dummy __unused)
 	}
 
 	atomic_store_rel_8((volatile uint8_t *)&pcache_pks_ready, 1);
+	pcache_pks_debug_init();
 	printf("pcache_pks: enabled (WAL delta=%#lx)\n",
 	    (u_long)pcache_pks_alias_delta);
 }

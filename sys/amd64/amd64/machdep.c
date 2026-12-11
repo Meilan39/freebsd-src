@@ -1594,6 +1594,7 @@ hammer_time(u_int64_t modulep, u_int64_t physfree)
 	set_top_of_stack_td(&thread0);
 	thread0.td_pcb = get_pcb_td(&thread0);
 	thread0.td_pcb->pcb_pkrs = PKS_INIT_VALUE;
+	thread0.td_pcb->pcb_pks_scope_depth = 0;
 
 	/*
 	 * The console and kdb should be initialized even earlier than here,

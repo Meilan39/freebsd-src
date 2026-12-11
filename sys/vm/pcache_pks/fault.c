@@ -387,6 +387,13 @@ pcache_pks_fault_callback(struct trapframe *frame, vm_offset_t address,
 	    write ? "write" : "read", (u_long)address, (u_long)pa, pkey,
 	    (u_long)frame->tf_rip, (u_long)frame->tf_err, frame->tf_pkrs,
 	    p != NULL ? p->p_pid : -1, p != NULL ? p->p_comm : "<none>");
+#ifdef PCACHE_PKS_DEBUG
+	if (curpcb != NULL)
+		printf("pcache_pks: scope_depth=%u last_site=%s last_ip=%#lx\n",
+		    curpcb->pcb_pks_scope_depth,
+		    pcache_pks_site_name(curpcb->pcb_pks_last_site),
+		    (u_long)curpcb->pcb_pks_last_ip);
+#endif
 #ifdef KDB
 	kdb_backtrace();
 #endif

@@ -37,6 +37,7 @@ pcache_pks_scope_enter(struct pcache_pks_scope *s, enum pcache_pks_site site,
 	    PKEY_READ_WRITE);
 	if ((u_int)site < PKS_SITE_MAX)
 		counter_u64_add(pcache_pks_cnt_sites[site], 1);
+	pcache_pks_debug_scope_push(site, ip);
 }
 
 void
@@ -151,6 +152,8 @@ pcache_pks_scope_end(struct pcache_pks_scope *s)
 	if (!s->active)
 		return;
 
+	if (!s->clamped)
+		pcache_pks_debug_scope_pop();
 	(void)pks_update_protection(PKS_KEY_PAGE_CACHE_W, s->prev_prot);
 	s->active = false;
 	s->clamped = false;

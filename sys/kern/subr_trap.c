@@ -43,6 +43,7 @@
 
 #include <sys/cdefs.h>
 #include "opt_hwpmc_hooks.h"
+#include "opt_pcache_pks.h"
 
 #include <sys/param.h>
 #include <sys/kernel.h>
@@ -61,6 +62,7 @@
 #include <sys/vmmeter.h>
 
 #include <machine/cpu.h>
+#include <vm/pcache_pks.h>
 
 #ifdef VIMAGE
 #include <net/vnet.h>
@@ -184,6 +186,7 @@ userret(struct thread *td, struct trapframe *frame)
 	    ("userret: Returning with stop signals deferred"));
 	KASSERT(td->td_vslock_sz == 0,
 	    ("userret: Returning with vslock-wired space"));
+	pcache_pks_check_user_return();
 #ifdef VIMAGE
 	/* Unfortunately td_vnet_lpush needs VNET_DEBUG. */
 	VNET_ASSERT(curvnet == NULL,

@@ -639,6 +639,7 @@ DEBUG_REDZONE		opt_vm.h
 
 # Supervisor Protection Keys page-cache protection
 PCACHE_PKS		opt_pcache_pks.h
+PCACHE_PKS_DEBUG	opt_pcache_pks.h
 
 # Standard SMP options
 EARLY_AP_STARTUP	opt_global.h

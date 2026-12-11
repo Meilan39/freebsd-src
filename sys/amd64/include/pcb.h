@@ -116,6 +116,10 @@ struct pcb {
 
 	/* Supervisor protection keys (PKS) per-thread state */
 	uint32_t	pcb_pkrs;
+	uint8_t		pcb_pks_scope_depth;
+	uint8_t		pcb_pks_last_site;
+	uint16_t	pcb_pks_pad;
+	vm_offset_t	pcb_pks_last_ip;
 };
 
 /* Per-CPU state saved during suspend and resume. */

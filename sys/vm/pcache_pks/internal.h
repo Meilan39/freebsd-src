@@ -39,6 +39,17 @@ void	pcache_pks_alias_exit(void);
 int	pcache_pks_alias_map_block(vm_paddr_t pa);
 void	pcache_pks_alias_unmap_block(vm_paddr_t pa);
 
+#ifdef PCACHE_PKS_DEBUG
+void	pcache_pks_debug_init(void);
+void	pcache_pks_debug_scope_push(enum pcache_pks_site site, vm_offset_t ip);
+void	pcache_pks_debug_scope_pop(void);
+#else
+static __inline void pcache_pks_debug_init(void) {}
+static __inline void pcache_pks_debug_scope_push(
+    enum pcache_pks_site site __unused, vm_offset_t ip __unused) {}
+static __inline void pcache_pks_debug_scope_pop(void) {}
+#endif
+
 const char *pcache_pks_site_name(enum pcache_pks_site site);
 
 #endif /* !_VM_PCACHE_PKS_INTERNAL_H_ */
