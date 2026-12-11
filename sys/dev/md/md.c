@@ -101,6 +101,7 @@
 #include <vm/vm_pager.h>
 #include <vm/swap_pager.h>
 #include <vm/uma.h>
+#include <vm/pcache_pks.h>
 
 #include <machine/bus.h>
 
@@ -543,7 +544,12 @@ md_malloc_move_ma(vm_page_t **mp, int *ma_offs, unsigned sectorsize,
 				break;
 			}
 		}
-		p = (char *)sf_buf_kva(sf) + *ma_offs;
+		if (op == MD_MALLOC_MOVE_ZERO || op == MD_MALLOC_MOVE_FILL ||
+		    op == MD_MALLOC_MOVE_READ)
+			p = (char *)pcache_pks_waddr(m,
+			    (void *)sf_buf_kva(sf)) + *ma_offs;
+		else
+			p = (char *)sf_buf_kva(sf) + *ma_offs;
 		switch (op) {
 		case MD_MALLOC_MOVE_ZERO:
 			bzero(p, sz);
@@ -689,51 +695,71 @@ mdstart_malloc(struct md_s *sc, struct bio *bp)
 	nsec = bp->bio_length / sc->sectorsize;
 	secno = bp->bio_offset / sc->sectorsize;
 	error = 0;
-	while (nsec--) {
-		osp = s_read(sc->s_malloc.indir, secno);
-		if (bp->bio_cmd == BIO_DELETE) {
-			if (osp != 0)
-				error = s_write(sc->s_malloc.indir, secno, 0);
-		} else if (bp->bio_cmd == BIO_READ) {
-			if (osp == 0) {
-				if (notmapped) {
-					error = md_malloc_move_ma(&m, &ma_offs,
-					    sc->sectorsize, NULL, 0,
-					    MD_MALLOC_MOVE_ZERO);
-				} else if (vlist != NULL) {
-					error = md_malloc_move_vlist(&vlist,
-					    &ma_offs, sc->sectorsize, NULL, 0,
-					    MD_MALLOC_MOVE_ZERO);
-				} else
-					bzero(dst, sc->sectorsize);
-			} else if (osp <= 255) {
-				if (notmapped) {
-					error = md_malloc_move_ma(&m, &ma_offs,
-					    sc->sectorsize, NULL, osp,
-					    MD_MALLOC_MOVE_FILL);
-				} else if (vlist != NULL) {
-					error = md_malloc_move_vlist(&vlist,
-					    &ma_offs, sc->sectorsize, NULL, osp,
-					    MD_MALLOC_MOVE_FILL);
-				} else
-					memset(dst, osp, sc->sectorsize);
-			} else {
-				if (notmapped) {
-					error = md_malloc_move_ma(&m, &ma_offs,
-					    sc->sectorsize, (void *)osp, 0,
-					    MD_MALLOC_MOVE_READ);
-				} else if (vlist != NULL) {
-					error = md_malloc_move_vlist(&vlist,
-					    &ma_offs, sc->sectorsize,
-					    (void *)osp, 0,
-					    MD_MALLOC_MOVE_READ);
+	{
+		struct pcache_pks_scope pks_scope;
+
+		if (bp->bio_cmd == BIO_READ && notmapped) {
+			pcache_pks_scope_begin_pages(&pks_scope, bp->bio_ma,
+			    howmany(bp->bio_ma_offset + bp->bio_length,
+			    PAGE_SIZE), PKS_SITE_MD);
+		} else {
+			pks_scope.active = false;
+			pks_scope.clamped = false;
+		}
+		while (nsec--) {
+			osp = s_read(sc->s_malloc.indir, secno);
+			if (bp->bio_cmd == BIO_DELETE) {
+				if (osp != 0)
+					error = s_write(sc->s_malloc.indir,
+					    secno, 0);
+			} else if (bp->bio_cmd == BIO_READ) {
+				if (osp == 0) {
+					if (notmapped) {
+						error = md_malloc_move_ma(&m,
+						    &ma_offs, sc->sectorsize,
+						    NULL, 0,
+						    MD_MALLOC_MOVE_ZERO);
+					} else if (vlist != NULL) {
+						error = md_malloc_move_vlist(
+						    &vlist, &ma_offs,
+						    sc->sectorsize, NULL, 0,
+						    MD_MALLOC_MOVE_ZERO);
+					} else
+						bzero(dst, sc->sectorsize);
+				} else if (osp <= 255) {
+					if (notmapped) {
+						error = md_malloc_move_ma(&m,
+						    &ma_offs, sc->sectorsize,
+						    NULL, osp,
+						    MD_MALLOC_MOVE_FILL);
+					} else if (vlist != NULL) {
+						error = md_malloc_move_vlist(
+						    &vlist, &ma_offs,
+						    sc->sectorsize, NULL, osp,
+						    MD_MALLOC_MOVE_FILL);
+					} else
+						memset(dst, osp,
+						    sc->sectorsize);
 				} else {
-					bcopy((void *)osp, dst, sc->sectorsize);
-					cpu_flush_dcache(dst, sc->sectorsize);
+					if (notmapped) {
+						error = md_malloc_move_ma(&m,
+						    &ma_offs, sc->sectorsize,
+						    (void *)osp, 0,
+						    MD_MALLOC_MOVE_READ);
+					} else if (vlist != NULL) {
+						error = md_malloc_move_vlist(
+						    &vlist, &ma_offs,
+						    sc->sectorsize, (void *)osp,
+						    0, MD_MALLOC_MOVE_READ);
+					} else {
+						bcopy((void *)osp, dst,
+						    sc->sectorsize);
+						cpu_flush_dcache(dst,
+						    sc->sectorsize);
+					}
 				}
-			}
-			osp = 0;
-		} else if (bp->bio_cmd == BIO_WRITE) {
+				osp = 0;
+			} else if (bp->bio_cmd == BIO_WRITE) {
 			if (sc->flags & MD_COMPRESS) {
 				if (notmapped) {
 					error1 = md_malloc_move_ma(&m, &ma_offs,
@@ -814,6 +840,8 @@ mdstart_malloc(struct md_s *sc, struct bio *bp)
 		secno++;
 		if (!notmapped && vlist == NULL)
 			dst += sc->sectorsize;
+	}
+	pcache_pks_scope_end(&pks_scope);
 	}
 	bp->bio_resid = 0;
 	return (error);
@@ -903,7 +931,7 @@ mdstart_vnode(struct md_s *sc, struct bio *bp)
 	struct thread *td;
 	off_t iolen, iostart, off, len;
 	int ma_offs, npages;
-	bool mapped;
+	bool mapped, pks_unmapped;
 
 	td = curthread;
 	vp = sc->s_vnode.vnode;
@@ -912,6 +940,7 @@ mdstart_vnode(struct md_s *sc, struct bio *bp)
 	off = bp->bio_offset;
 	len = bp->bio_length;
 	mapped = false;
+	pks_unmapped = false;
 
 	/*
 	 * VNODE I/O
@@ -974,22 +1003,50 @@ mdstart_vnode(struct md_s *sc, struct bio *bp)
 		piov = auio.uio_iov;
 	} else if ((bp->bio_flags & BIO_UNMAPPED) != 0) {
 		bp->bio_resid = len;
+		if (bp->bio_cmd == BIO_READ) {
+			int i, nma = howmany(ma_offs + len, PAGE_SIZE);
+
+			for (i = 0; i < nma; i++) {
+				if (pcache_pks_page(bp->bio_ma[i])) {
+					pks_unmapped = true;
+					break;
+				}
+			}
+		}
 unmapped_step:
-		npages = atop(min(maxphys, round_page(len + (ma_offs &
-		    PAGE_MASK))));
-		iolen = min(ptoa(npages) - (ma_offs & PAGE_MASK), len);
-		KASSERT(iolen > 0, ("zero iolen"));
-		KASSERT(npages <= atop(maxphys + PAGE_SIZE),
-		    ("npages %d too large", npages));
-		pmap_qenter(sc->s_vnode.kva, &bp->bio_ma[atop(ma_offs)],
-		    npages);
-		aiov.iov_base = (void *)(sc->s_vnode.kva + (ma_offs &
-		    PAGE_MASK));
-		aiov.iov_len = iolen;
-		auio.uio_iov = &aiov;
-		auio.uio_iovcnt = 1;
-		auio.uio_resid = iolen;
-		mapped = true;
+		if (pks_unmapped) {
+			vm_page_t pm;
+			void *kva;
+			int pg_off;
+
+			pg_off = ma_offs & PAGE_MASK;
+			pm = bp->bio_ma[atop(ma_offs)];
+			kva = pcache_pks_waddr(pm,
+			    (void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(pm)));
+			iolen = min(PAGE_SIZE - pg_off, len);
+			KASSERT(iolen > 0, ("zero iolen"));
+			aiov.iov_base = (char *)kva + pg_off;
+			aiov.iov_len = iolen;
+			auio.uio_iov = &aiov;
+			auio.uio_iovcnt = 1;
+			auio.uio_resid = iolen;
+		} else {
+			npages = atop(min(maxphys, round_page(len + (ma_offs &
+			    PAGE_MASK))));
+			iolen = min(ptoa(npages) - (ma_offs & PAGE_MASK), len);
+			KASSERT(iolen > 0, ("zero iolen"));
+			KASSERT(npages <= atop(maxphys + PAGE_SIZE),
+			    ("npages %d too large", npages));
+			pmap_qenter(sc->s_vnode.kva, &bp->bio_ma[atop(ma_offs)],
+			    npages);
+			aiov.iov_base = (void *)(sc->s_vnode.kva + (ma_offs &
+			    PAGE_MASK));
+			aiov.iov_len = iolen;
+			auio.uio_iov = &aiov;
+			auio.uio_iovcnt = 1;
+			auio.uio_resid = iolen;
+			mapped = true;
+		}
 	} else {
 		aiov.iov_base = bp->bio_data;
 		aiov.iov_len = bp->bio_length;
@@ -998,8 +1055,17 @@ unmapped_step:
 	}
 	iostart = auio.uio_offset;
 	if (bp->bio_cmd == BIO_READ) {
+		struct pcache_pks_scope pks_scope;
+
 		vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
+		if (pks_unmapped)
+			pcache_pks_scope_begin_any(&pks_scope, PKS_SITE_MD);
+		else {
+			pks_scope.active = false;
+			pks_scope.clamped = false;
+		}
 		error = VOP_READ(vp, &auio, 0, sc->cred);
+		pcache_pks_scope_end(&pks_scope);
 		VOP_UNLOCK(vp);
 	} else {
 		(void) vn_start_write(vp, &mp, V_WAIT);
@@ -1017,8 +1083,9 @@ unmapped_step:
 		VOP_ADVISE(vp, iostart, auio.uio_offset - 1,
 		    POSIX_FADV_DONTNEED);
 
-	if (mapped) {
-		pmap_qremove(sc->s_vnode.kva, npages);
+	if (mapped || pks_unmapped) {
+		if (mapped)
+			pmap_qremove(sc->s_vnode.kva, npages);
 		if (error == 0) {
 			len -= iolen;
 			bp->bio_resid -= iolen;
@@ -1099,8 +1166,14 @@ mdstart_swap(struct md_s *sc, struct bio *bp)
 				vm_page_valid(m);
 			}
 			if ((bp->bio_flags & BIO_UNMAPPED) != 0) {
+				struct pcache_pks_scope pks_scope;
+
+				pcache_pks_scope_begin_pages(&pks_scope,
+				    bp->bio_ma, howmany(bp->bio_ma_offset +
+				    bp->bio_length, PAGE_SIZE), PKS_SITE_MD);
 				pmap_copy_pages(&m, offs, bp->bio_ma,
 				    ma_offs, len);
+				pcache_pks_scope_end(&pks_scope);
 			} else if ((bp->bio_flags & BIO_VLIST) != 0) {
 				physcopyout_vlist(VM_PAGE_TO_PHYS(m) + offs,
 				    vlist, ma_offs, len);
