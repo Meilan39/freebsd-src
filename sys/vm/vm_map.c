@@ -90,6 +90,7 @@
 #include <vm/vm_object.h>
 #include <vm/vm_pager.h>
 #include <vm/vm_radix.h>
+#include <vm/pcache_pks.h>
 #include <vm/vm_kern.h>
 #include <vm/vm_extern.h>
 #include <vm/vnode_pager.h>
@@ -3624,6 +3625,15 @@ vm_map_wire_locked(vm_map_t map, vm_offset_t start, vm_offset_t end, int flags)
 			if (!holes_ok) {
 				end = entry->end;
 				rv = KERN_INVALID_ADDRESS;
+				goto done;
+			}
+		} else if ((prot & VM_PROT_WRITE) != 0 &&
+		    (entry->eflags & (MAP_ENTRY_IS_SUB_MAP | MAP_ENTRY_COW)) == 0 &&
+		    pcache_pks_object(entry->object.vm_object)) {
+			entry->eflags |= MAP_ENTRY_WIRE_SKIPPED;
+			if (!holes_ok) {
+				end = entry->end;
+				rv = KERN_PROTECTION_FAILURE;
 				goto done;
 			}
 		} else if (entry->wired_count == 0) {

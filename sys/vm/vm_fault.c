@@ -108,6 +108,7 @@
 #include <vm/vm_radix.h>
 #include <vm/vm_extern.h>
 #include <vm/vm_reserv.h>
+#include <vm/pcache_pks.h>
 
 #define PFBAK 4
 #define PFFOR 4
@@ -2191,7 +2192,16 @@ vm_fault_hold_pages(vm_map_t map, vm_offset_t addr, vm_size_t len,
 		*mp = pmap_extract_and_hold(map->pmap, va, prot);
 		if (*mp == NULL)
 			pmap_failed = TRUE;
-		else if ((prot & VM_PROT_WRITE) != 0 &&
+		else if ((prot & VM_PROT_WRITE) != 0 && pcache_pks_page(*mp)) {
+			error = EFAULT;
+			mp++;
+			for (vm_page_t *mp2 = ma; mp2 < mp; mp2++) {
+				if (*mp2 != NULL)
+					vm_page_unwire(*mp2, PQ_INACTIVE);
+				*mp2 = NULL;
+			}
+			return (error);
+		} else if ((prot & VM_PROT_WRITE) != 0 &&
 		    (*mp)->dirty != VM_PAGE_BITS_ALL) {
 			/*
 			 * Explicitly dirty the physical page.  Otherwise, the
@@ -2228,6 +2238,11 @@ vm_fault_hold_pages(vm_map_t map, vm_offset_t addr, vm_size_t len,
 		for (mp = ma, va = addr; va < end; mp++, va += PAGE_SIZE) {
 			if (*mp == NULL && vm_fault(map, va, prot,
 			    VM_FAULT_NORMAL, mp) != KERN_SUCCESS) {
+				error = EFAULT;
+				goto fail;
+			}
+			if ((prot & VM_PROT_WRITE) != 0 &&
+			    pcache_pks_page(*mp)) {
 				error = EFAULT;
 				goto fail;
 			}

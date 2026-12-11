@@ -328,7 +328,8 @@ vm_object_reserv(vm_object_t object)
 {
 
 	if (object != NULL &&
-	    (object->flags & (OBJ_COLORED | OBJ_FICTITIOUS)) == OBJ_COLORED) {
+	    (object->flags & (OBJ_COLORED | OBJ_FICTITIOUS |
+	    OBJ_PKS_PROTECTED)) == OBJ_COLORED) {
 		return (true);
 	}
 	return (false);

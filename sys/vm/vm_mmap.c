@@ -91,6 +91,7 @@
 #include <vm/vm_extern.h>
 #include <vm/vm_page.h>
 #include <vm/vnode_pager.h>
+#include <vm/pcache_pks.h>
 
 #ifdef HWPMC_HOOKS
 #include <sys/pmckern.h>
@@ -1357,6 +1358,13 @@ vm_mmap_vnode(struct thread *td, vm_size_t objsize,
 		if ((va.va_flags & (SF_SNAPSHOT|IMMUTABLE|APPEND)) != 0) {
 			if (prot & VM_PROT_WRITE) {
 				error = EPERM;
+				goto done;
+			}
+			*maxprotp &= ~VM_PROT_WRITE;
+		}
+		if (pcache_pks_vnode(vp)) {
+			if ((prot & VM_PROT_WRITE) != 0) {
+				error = EACCES;
 				goto done;
 			}
 			*maxprotp &= ~VM_PROT_WRITE;
