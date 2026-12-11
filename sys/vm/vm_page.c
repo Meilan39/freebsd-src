@@ -2117,6 +2117,14 @@ vm_page_alloc_domain_iter(vm_object_t object, vm_pindex_t pindex, int domain,
 	m = NULL;
 	if (!vm_pager_can_alloc_page(object, pindex))
 		return (NULL);
+	if (pcache_pks_object_pindex(object, pindex)) {
+		m = pcache_pks_alloc_page(object, pindex, domain, req);
+		if (m != NULL)
+			goto found;
+		if ((req & VM_ALLOC_WAITFAIL) != 0)
+			pctrie_iter_reset(pages);
+		return (NULL);
+	}
 #if VM_NRESERVLEVEL > 0
 again:
 #endif
@@ -2865,7 +2873,7 @@ vm_page_scan_contig(u_long npages, vm_page_t m_start, vm_page_t m_end,
 
 retry:
 		m_inc = 1;
-		if (vm_page_wired(m))
+		if (vm_page_wired(m) || pcache_pks_page(m))
 			run_ext = 0;
 #if VM_NRESERVLEVEL > 0
 		else if ((level = vm_reserv_level(m)) >= 0 &&
@@ -2889,8 +2897,9 @@ retry:
 				goto retry;
 			}
 			/* Don't care: PG_NODUMP, PG_ZERO. */
-			if ((object->flags & OBJ_SWAP) == 0 &&
-			    object->type != OBJT_VNODE) {
+			if (((object->flags & OBJ_SWAP) == 0 &&
+			    object->type != OBJT_VNODE) ||
+			    pcache_pks_object(object)) {
 				run_ext = 0;
 #if VM_NRESERVLEVEL > 0
 			} else if ((options & VPSC_NOSUPER) != 0 &&
@@ -3026,6 +3035,7 @@ vm_page_reclaim_run(int req_class, int domain, u_long npages, vm_page_t m_run,
 			VM_OBJECT_WLOCK(object);
 			/* Don't care: PG_NODUMP, PG_ZERO. */
 			if (m->object != object ||
+			    pcache_pks_page(m) || pcache_pks_object(object) ||
 			    ((object->flags & OBJ_SWAP) == 0 &&
 			    object->type != OBJT_VNODE))
 				error = EINVAL;
@@ -4206,6 +4216,10 @@ vm_page_free_toq(vm_page_t m)
 		return;
 
 	vmd = vm_pagequeue_domain(m);
+	if (__predict_false(pcache_pks_page(m))) {
+		pcache_pks_free_page(m);
+		return;
+	}
 	if (__predict_false((m->flags & PG_NOFREE) != 0)) {
 		vm_page_free_nofree(vmd, m);
 		return;
@@ -4893,7 +4907,8 @@ vm_page_grab_iter(vm_object_t object, vm_pindex_t pindex, int allocflags,
 			break;
 		}
 		if ((allocflags &
-		    (VM_ALLOC_NOWAIT | VM_ALLOC_WAITFAIL)) != 0)
+		    (VM_ALLOC_NOWAIT | VM_ALLOC_WAITFAIL)) != 0 ||
+		    pcache_pks_object_pindex(object, pindex))
 			return (NULL);
 	}
 	vm_page_grab_release(m, allocflags);
@@ -5048,7 +5063,8 @@ retrylookup:
 	} else {
 		m = vm_page_alloc_iter(object, pindex, pflags, pages);
 		if (m == NULL) {
-			if (!vm_pager_can_alloc_page(object, pindex)) {
+			if (!vm_pager_can_alloc_page(object, pindex) ||
+			    pcache_pks_object_pindex(object, pindex)) {
 				*mp = NULL;
 				return (VM_PAGER_AGAIN);
 			}
@@ -5165,6 +5181,8 @@ vm_page_grab_zero_partial(vm_object_t object, vm_pindex_t pindex, int base,
 			return (0);
 		m = vm_page_alloc_iter(object, pindex,
 		    vm_page_grab_pflags(allocflags), &pages);
+		if (m == NULL && pcache_pks_object_pindex(object, pindex))
+			return (ENOMEM);
 		if (m != NULL) {
 			vm_object_pip_add(object, 1);
 			VM_OBJECT_WUNLOCK(object);
@@ -5319,7 +5337,8 @@ retrylookup:
 			/* pages was reset if alloc_iter lost the lock. */
 			if (m == NULL) {
 				if ((allocflags & (VM_ALLOC_NOWAIT |
-				    VM_ALLOC_WAITFAIL)) != 0)
+				    VM_ALLOC_WAITFAIL)) != 0 ||
+				    pcache_pks_object_pindex(object, pindex + i))
 					break;
 				goto retrylookup;
 			}

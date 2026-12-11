@@ -92,6 +92,11 @@ void	pcache_pks_scope_end(struct pcache_pks_scope *s);
 
 void	pcache_pks_zero_page_area(vm_page_t m, int off, int size);
 
+vm_page_t pcache_pks_alloc_page(vm_object_t obj, vm_pindex_t pindex, int domain,
+	    int req);
+void	pcache_pks_free_page(vm_page_t m);
+bool	pcache_pks_grow_for_fault(vm_object_t obj);
+
 #if defined(PCACHE_PKS) && defined(PCACHE_PKS_DEBUG)
 void	pcache_pks_check_user_return(void);
 void	pcache_pks_audit_range(vm_offset_t start, size_t len, const char *tag);
@@ -216,6 +221,24 @@ static __inline void
 pcache_pks_zero_page_area(vm_page_t m, int off, int size)
 {
 	pmap_zero_page_area(m, off, size);
+}
+
+static __inline vm_page_t
+pcache_pks_alloc_page(vm_object_t obj __unused, vm_pindex_t pindex __unused,
+    int domain __unused, int req __unused)
+{
+	return (NULL);
+}
+
+static __inline void
+pcache_pks_free_page(vm_page_t m __unused)
+{
+}
+
+static __inline bool
+pcache_pks_grow_for_fault(vm_object_t obj __unused)
+{
+	return (false);
 }
 
 static __inline void

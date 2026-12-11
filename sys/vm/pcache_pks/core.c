@@ -93,6 +93,24 @@ pcache_pks_vnode(struct vnode *vp)
 	    (vp->v_mount->mnt_kern_flag & MNTK_PKS_PAGECACHE) != 0);
 }
 
+vm_page_t
+pcache_pks_alloc_page(vm_object_t obj __unused, vm_pindex_t pindex __unused,
+    int domain __unused, int req __unused)
+{
+	return (NULL);
+}
+
+void
+pcache_pks_free_page(vm_page_t m __unused)
+{
+}
+
+bool
+pcache_pks_grow_for_fault(vm_object_t obj __unused)
+{
+	return (false);
+}
+
 static void
 pcache_pks_init(void *dummy __unused)
 {

@@ -168,6 +168,7 @@ enum fault_status {
 	FAULT_HARD,		/* Performed I/O. */
 	FAULT_SOFT,		/* Found valid page. */
 	FAULT_PROTECTION_FAILURE, /* Invalid access. */
+	FAULT_RESOURCE_SHORTAGE, /* Backing pool exhausted. */
 };
 
 enum fault_next_status {
@@ -1365,6 +1366,18 @@ vm_fault_allocate(struct faultstate *fs, struct pctrie_iter *pages)
 		    P_KILLED(curproc) ? VM_ALLOC_SYSTEM : 0, pages);
 	}
 	if (fs->m == NULL) {
+		if (pcache_pks_object_pindex(fs->object, fs->pindex)) {
+			vm_object_t obj = fs->object;
+			bool grown;
+
+			vm_object_reference_locked(obj);
+			vm_fault_unlock_and_deallocate(fs);
+			grown = pcache_pks_grow_for_fault(obj);
+			vm_object_deallocate(obj);
+			if (grown)
+				return (FAULT_RESTART);
+			return (FAULT_RESOURCE_SHORTAGE);
+		}
 		if (vm_fault_allocate_oom(fs))
 			vm_waitpfault(dset, vm_pfault_oom_wait * hz);
 		return (FAULT_RESTART);
@@ -1778,6 +1791,8 @@ RetryFault:
 			return (KERN_FAILURE);
 		case FAULT_OUT_OF_BOUNDS:
 			return (KERN_OUT_OF_BOUNDS);
+		case FAULT_RESOURCE_SHORTAGE:
+			return (KERN_RESOURCE_SHORTAGE);
 		case FAULT_CONTINUE:
 			break;
 		default:
@@ -1807,6 +1822,8 @@ RetryFault:
 			return (KERN_OUT_OF_BOUNDS);
 		case FAULT_PROTECTION_FAILURE:
 			return (KERN_PROTECTION_FAILURE);
+		case FAULT_RESOURCE_SHORTAGE:
+			return (KERN_RESOURCE_SHORTAGE);
 		case FAULT_CONTINUE:
 			break;
 		default:
