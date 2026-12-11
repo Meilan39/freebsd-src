@@ -813,6 +813,12 @@ trap_pfault(struct trapframe *frame, bool usermode, int *signo, int *ucode)
 	eva = frame->tf_addr;
 
 #ifdef PCACHE_PKS
+	if (!usermode &&
+	    frame->tf_rip == (register_t)(uintptr_t)pcache_pks_probe_read_load) {
+		frame->tf_rip =
+		    (register_t)(uintptr_t)pcache_pks_probe_read_fault;
+		return (0);
+	}
 	if (!usermode && (frame->tf_err & PGEX_PK) != 0 &&
 	    eva > VM_MAXUSER_ADDRESS) {
 		if (pks_handle_key_fault(frame, eva))

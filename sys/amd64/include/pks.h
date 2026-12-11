@@ -49,6 +49,10 @@ pks_set_noaccess(uint8_t pkey)
 	(void)pks_update_protection(pkey, PKEY_DISABLE_ACCESS);
 }
 
+int	pcache_pks_probe_read(const void *src, void *dst, size_t len);
+extern const char pcache_pks_probe_read_load[];
+extern const char pcache_pks_probe_read_fault[];
+
 #else /* !PCACHE_PKS */
 
 static __inline bool

@@ -17,6 +17,7 @@
 #include <vm/vm_page.h>
 #include <vm/pcache_pks_page.h>
 
+struct trapframe;
 struct vnode;
 
 enum pcache_pks_site {
@@ -58,6 +59,22 @@ pcache_pks_object_pindex(vm_object_t obj, vm_pindex_t pindex)
 	return (pcache_pks_object(obj) && (off_t)IDX_TO_OFF(pindex) >= 0);
 }
 
+static __inline bool
+pcache_pks_fill_failed(vm_page_t m)
+{
+	return (m != NULL && (m->a.flags & PGA_PKS_FILL_ERR) != 0);
+}
+
+static __inline void
+pcache_pks_clear_fill_failed(vm_page_t m)
+{
+	if (m != NULL && (m->a.flags & PGA_PKS_FILL_ERR) != 0)
+		vm_page_aflag_clear(m, PGA_PKS_FILL_ERR);
+}
+
+bool	pcache_pks_fault_callback(struct trapframe *frame, vm_offset_t address,
+	    bool write);
+
 void	pcache_pks_scope_begin_vnode(struct pcache_pks_scope *s, struct vnode *vp,
 	    enum pcache_pks_site site);
 void	pcache_pks_scope_begin_object(struct pcache_pks_scope *s,
@@ -97,6 +114,24 @@ pcache_pks_object(vm_object_t obj __unused)
 
 static __inline bool
 pcache_pks_object_pindex(vm_object_t obj __unused, vm_pindex_t pindex __unused)
+{
+	return (false);
+}
+
+static __inline bool
+pcache_pks_fill_failed(vm_page_t m __unused)
+{
+	return (false);
+}
+
+static __inline void
+pcache_pks_clear_fill_failed(vm_page_t m __unused)
+{
+}
+
+static __inline bool
+pcache_pks_fault_callback(struct trapframe *frame __unused,
+    vm_offset_t address __unused, bool write __unused)
 {
 	return (false);
 }

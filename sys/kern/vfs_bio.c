@@ -2982,6 +2982,17 @@ vfs_vmio_iodone(struct buf *bp)
 	    ("vfs_vmio_iodone: bp %p has no buffer offset", bp));
 
 	bogus = false;
+	if (bp->b_iocmd == BIO_READ) {
+		for (i = 0; i < bp->b_npages; i++) {
+			m = bp->b_pages[i];
+			if (m != bogus_page && pcache_pks_fill_failed(m)) {
+				pcache_pks_clear_fill_failed(m);
+				bp->b_ioflags |= BIO_ERROR;
+				if (bp->b_error == 0)
+					bp->b_error = EIO;
+			}
+		}
+	}
 	iosize = bp->b_bcount - bp->b_resid;
 	for (i = 0; i < bp->b_npages; i++) {
 		resid = ((foff + PAGE_SIZE) & ~(off_t)PAGE_MASK) - foff;
@@ -2998,7 +3009,8 @@ vfs_vmio_iodone(struct buf *bp)
 			if (m == NULL)
 				panic("biodone: page disappeared!");
 			bp->b_pages[i] = m;
-		} else if ((bp->b_iocmd == BIO_READ) && resid > 0) {
+		} else if ((bp->b_iocmd == BIO_READ) && resid > 0 &&
+		    (bp->b_ioflags & BIO_ERROR) == 0) {
 			/*
 			 * In the write case, the valid and clean bits are
 			 * already changed correctly ( see bdwrite() ), so we 

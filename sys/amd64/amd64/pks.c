@@ -23,11 +23,14 @@
 
 #include <vm/vm.h>
 #include <vm/pmap.h>
+#include <vm/pcache_pks.h>
 
 bool __read_frequently pks_enabled = false;
 
 static const pks_key_callback pks_key_callbacks[PKS_KEY_MAX] = {
 	[PKS_KEY_DEFAULT]	= NULL,
+	[PKS_KEY_PAGE_CACHE]	= pcache_pks_fault_callback,
+	[PKS_KEY_PAGE_CACHE_W]	= pcache_pks_fault_callback,
 };
 
 uint32_t

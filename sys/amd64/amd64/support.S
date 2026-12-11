@@ -34,6 +34,7 @@
  */
 
 #include "opt_ddb.h"
+#include "opt_pcache_pks.h"
 
 #include <machine/asmacros.h>
 #include <machine/specialreg.h>
@@ -2001,3 +2002,34 @@ ENTRY(cpu_sync_core)
 	pushq	%rdx
 	iretq
 END(cpu_sync_core)
+
+#ifdef PCACHE_PKS
+/*
+ * int pcache_pks_probe_read(const void *src, void *dst, size_t len)
+ *
+ * Safely read @len bytes from kernel address @src into @dst without touching
+ * PCB_ONFAULT, so it can run inside #PF and critical-section contexts.
+ * trap_pfault() intercepts a #PF at pcache_pks_probe_read_load and redirects
+ * tf_rip to pcache_pks_probe_read_fault.
+ */
+ENTRY(pcache_pks_probe_read)
+	testq	%rdx,%rdx
+	jz	2f
+1:
+	.globl	pcache_pks_probe_read_load
+pcache_pks_probe_read_load:
+	movb	(%rdi),%al
+	movb	%al,(%rsi)
+	incq	%rdi
+	incq	%rsi
+	decq	%rdx
+	jnz	1b
+2:
+	xorl	%eax,%eax
+	ret
+	.globl	pcache_pks_probe_read_fault
+pcache_pks_probe_read_fault:
+	movl	$EFAULT,%eax
+	ret
+END(pcache_pks_probe_read)
+#endif

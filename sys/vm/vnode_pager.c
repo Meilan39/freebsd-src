@@ -1181,6 +1181,16 @@ vnode_pager_generic_getpages_done(struct buf *bp)
 
 	runningbufwakeup(bp);
 
+	for (i = 0; i < bp->b_npages; i++) {
+		vm_page_t mt = bp->b_pages[i];
+
+		if (mt != bogus_page && pcache_pks_fill_failed(mt)) {
+			pcache_pks_clear_fill_failed(mt);
+			if (error == 0)
+				error = EIO;
+		}
+	}
+
 	if (error == 0 && bp->b_bcount != bp->b_npages * PAGE_SIZE) {
 		if (!buf_mapped(bp) && pcache_pks_object(object)) {
 			int off = bp->b_bcount;

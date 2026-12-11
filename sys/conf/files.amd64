@@ -97,6 +97,7 @@ amd64/amd64/vm_machdep.c	standard
 vm/pcache_pks/core.c		optional	pcache_pks
 vm/pcache_pks/alias.c		optional	pcache_pks
 vm/pcache_pks/scope.c		optional	pcache_pks
+vm/pcache_pks/fault.c		optional	pcache_pks
 amd64/pci/pci_cfgreg.c		optional	pci
 cddl/dev/dtrace/amd64/dtrace_asm.S			optional dtrace compile-with "${DTRACE_S}"
 cddl/dev/dtrace/amd64/dtrace_subr.c			optional dtrace compile-with "${DTRACE_C}"

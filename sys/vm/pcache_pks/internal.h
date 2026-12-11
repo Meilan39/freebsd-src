@@ -15,11 +15,23 @@
 #include <vm/vm_page.h>
 #include <vm/pcache_pks.h>
 
+enum pcache_pks_fault_action {
+	PKS_ACTION_WARN = 0,
+	PKS_ACTION_KILL = 1,
+	PKS_ACTION_PANIC = 2,
+};
+
 SYSCTL_DECL(_vm_pcache_pks);
 
 extern int pcache_pks_enabled_cfg;
+extern int pcache_pks_fault_action;
 extern bool __read_frequently pcache_pks_ready;
 
+extern counter_u64_t pcache_pks_cnt_faults;
+extern counter_u64_t pcache_pks_cnt_fault_reads;
+extern counter_u64_t pcache_pks_cnt_fault_writes;
+extern counter_u64_t pcache_pks_cnt_fault_fill_aborts;
+extern counter_u64_t pcache_pks_cnt_fault_kills;
 extern counter_u64_t pcache_pks_cnt_sites[PKS_SITE_MAX];
 
 int	pcache_pks_alias_init(void);
