@@ -94,6 +94,7 @@
 #include <net/if_private.h>
 #include <net/netisr.h>
 #include <net/netisr_internal.h>
+#include <vm/pcache_pks.h>
 #include <net/vnet.h>
 
 /*-
@@ -1144,11 +1145,15 @@ netisr_dispatch_src(u_int proto, uintptr_t source, struct mbuf *m)
 	 * to always being forced to directly dispatch.
 	 */
 	if (dispatch_policy == NETISR_DISPATCH_DIRECT) {
+		struct pcache_pks_scope pks_scope;
+
 		nwsp = DPCPU_PTR(nws);
 		npwp = &nwsp->nws_work[proto];
 		npwp->nw_dispatched++;
 		npwp->nw_handled++;
+		pcache_pks_scope_clamp(&pks_scope);
 		netisr_proto[proto].np_handler(m);
+		pcache_pks_scope_end(&pks_scope);
 		error = 0;
 		goto out_unlock;
 	}
@@ -1197,10 +1202,16 @@ netisr_dispatch_src(u_int proto, uintptr_t source, struct mbuf *m)
 	 * stream from another thread (even the netisr worker), which could
 	 * otherwise lead to effective misordering of the stream.
 	 */
-	nwsp->nws_flags |= NWS_DISPATCHING;
-	NWS_UNLOCK(nwsp);
-	netisr_proto[proto].np_handler(m);
-	NWS_LOCK(nwsp);
+	{
+		struct pcache_pks_scope pks_scope;
+
+		nwsp->nws_flags |= NWS_DISPATCHING;
+		NWS_UNLOCK(nwsp);
+		pcache_pks_scope_clamp(&pks_scope);
+		netisr_proto[proto].np_handler(m);
+		pcache_pks_scope_end(&pks_scope);
+		NWS_LOCK(nwsp);
+	}
 	nwsp->nws_flags &= ~NWS_DISPATCHING;
 	npwp->nw_handled++;
 	npwp->nw_hybrid_dispatched++;

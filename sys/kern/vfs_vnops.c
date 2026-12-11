@@ -82,6 +82,7 @@
 #include <vm/vm_object.h>
 #include <vm/vm_page.h>
 #include <vm/vm_pager.h>
+#include <vm/pcache_pks.h>
 #include <vm/vnode_pager.h>
 
 #ifdef HWPMC_HOOKS
@@ -771,15 +772,27 @@ vn_rdwr(enum uio_rw rw, struct vnode *vp, void *base, int len, off_t offset,
 		else
 			cred = active_cred;
 		if (do_vn_io_fault(vp, &auio)) {
+			struct pcache_pks_scope pks_scope;
+
 			args.kind = VN_IO_FAULT_VOP;
 			args.cred = cred;
 			args.flags = ioflg;
 			args.args.vop_args.vp = vp;
+			if (rw == UIO_WRITE)
+				pcache_pks_scope_begin_vnode(&pks_scope, vp,
+				    PKS_SITE_BUFFERED_WRITE);
 			error = vn_io_fault1(vp, &auio, &args, td);
+			if (rw == UIO_WRITE)
+				pcache_pks_scope_end(&pks_scope);
 		} else if (rw == UIO_READ) {
 			error = VOP_READ(vp, &auio, ioflg, cred);
 		} else /* if (rw == UIO_WRITE) */ {
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_begin_vnode(&pks_scope, vp,
+			    PKS_SITE_BUFFERED_WRITE);
 			error = VOP_WRITE(vp, &auio, ioflg, cred);
+			pcache_pks_scope_end(&pks_scope);
 		}
 	}
 	if (aresid)
@@ -1378,9 +1391,17 @@ vn_write(struct file *fp, struct uio *uio, struct ucred *active_cred, int flags,
 
 #ifdef MAC
 	error = mac_vnode_check_write(active_cred, fp->f_cred, vp);
-	if (error == 0)
+	if (error == 0) {
 #endif
+		struct pcache_pks_scope pks_scope;
+
+		pcache_pks_scope_begin_vnode(&pks_scope, vp,
+		    PKS_SITE_BUFFERED_WRITE);
 		error = VOP_WRITE(vp, uio, ioflag, fp->f_cred);
+		pcache_pks_scope_end(&pks_scope);
+#ifdef MAC
+	}
+#endif
 	fp->f_nextoff[UIO_WRITE] = uio->uio_offset;
 	VOP_UNLOCK(vp);
 	if (need_finished_write)
@@ -1876,7 +1897,14 @@ vn_truncate_locked(struct vnode *vp, off_t length, bool sync,
 		vattr.va_size = length;
 		if (sync)
 			vattr.va_vaflags |= VA_SYNC;
-		error = VOP_SETATTR(vp, &vattr, cred);
+		{
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_begin_vnode(&pks_scope, vp,
+			    PKS_SITE_TRUNCATE);
+			error = VOP_SETATTR(vp, &vattr, cred);
+			pcache_pks_scope_end(&pks_scope);
+		}
 		VOP_ADD_WRITECOUNT_CHECKED(vp, -1);
 		if (error == 0)
 			INOTIFY(vp, IN_MODIFY);
@@ -4053,9 +4081,15 @@ vn_deallocate_impl(struct vnode *vp, off_t *offset, off_t *length, int flags,
 			error = mac_vnode_check_write(active_cred, file_cred,
 			    vp);
 #endif
-		if (error == 0)
+		if (error == 0) {
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_begin_vnode(&pks_scope, vp,
+			    PKS_SITE_TRUNCATE);
 			error = VOP_DEALLOCATE(vp, &off, &len, flags, ioflag,
 			    cred);
+			pcache_pks_scope_end(&pks_scope);
+		}
 
 		if ((ioflag & IO_NODELOCKED) == 0) {
 			VOP_UNLOCK(vp);

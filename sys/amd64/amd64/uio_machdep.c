@@ -46,6 +46,7 @@
 #include <vm/vm.h>
 #include <vm/vm_extern.h>
 #include <vm/vm_page.h>
+#include <vm/pcache_pks_page.h>
 
 #include <machine/vmparam.h>
 #include <machine/md_var.h>
@@ -92,8 +93,13 @@ uiomove_fromphys(vm_page_t ma[], vm_offset_t offset, int n, struct uio *uio)
 		page_offset = offset & PAGE_MASK;
 		cnt = min(cnt, PAGE_SIZE - page_offset);
 		if (uio->uio_segflg != UIO_NOCOPY) {
-			mapped = pmap_map_io_transient(
-			    &ma[offset >> PAGE_SHIFT], &vaddr, 1, true);
+			vm_page_t m;
+
+			m = ma[offset >> PAGE_SHIFT];
+			mapped = pmap_map_io_transient(&m, &vaddr, 1, true);
+			if (uio->uio_rw == UIO_WRITE)
+				vaddr = (vm_offset_t)pcache_pks_waddr(m,
+				    (void *)vaddr);
 			cp = (char *)vaddr + page_offset;
 		}
 		switch (uio->uio_segflg) {

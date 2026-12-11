@@ -59,3 +59,13 @@ pcache_pks_alias_unmap_block(vm_paddr_t pa)
 {
 	pmap_pks_alias_unmap(pa);
 }
+
+void
+pcache_pks_zero_page_area(vm_page_t m, int off, int size)
+{
+	struct pcache_pks_scope s;
+
+	pcache_pks_scope_begin_page(&s, m, PKS_SITE_ZERO);
+	pmap_zero_page_area(m, off, size);
+	pcache_pks_scope_end(&s);
+}

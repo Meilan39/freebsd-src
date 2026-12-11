@@ -108,6 +108,7 @@
 #include <vm/vm_dumpset.h>
 #include <vm/uma.h>
 #include <vm/uma_int.h>
+#include <vm/pcache_pks.h>
 
 #include <machine/md_var.h>
 
@@ -4888,7 +4889,7 @@ vm_page_grab_iter(vm_object_t object, vm_pindex_t pindex, int allocflags,
 		if (m != NULL) {
 			if ((allocflags & VM_ALLOC_ZERO) != 0 &&
 			    (m->flags & PG_ZERO) == 0)
-				pmap_zero_page(m);
+				pcache_pks_zero_page_area(m, 0, PAGE_SIZE);
 			break;
 		}
 		if ((allocflags &
@@ -5186,7 +5187,7 @@ vm_page_grab_zero_partial(vm_object_t object, vm_pindex_t pindex, int base,
 		}
 	}
 
-	pmap_zero_page_area(m, base, end - base);
+	pcache_pks_zero_page_area(m, base, end - base);
 	KASSERT(vm_page_all_valid(m), ("%s: page %p is invalid", __func__, m));
 	vm_page_set_dirty(m);
 	vm_page_xunbusy(m);
@@ -5327,7 +5328,7 @@ retrylookup:
 		if (vm_page_none_valid(m) &&
 		    (allocflags & VM_ALLOC_ZERO) != 0) {
 			if ((m->flags & PG_ZERO) == 0)
-				pmap_zero_page(m);
+				pcache_pks_zero_page_area(m, 0, PAGE_SIZE);
 			vm_page_valid(m);
 		}
 		vm_page_grab_release(m, allocflags);
@@ -5367,7 +5368,7 @@ vm_page_grab_pages_unlocked(vm_object_t object, vm_pindex_t pindex,
 			break;
 		if ((flags & VM_ALLOC_ZERO) != 0 && vm_page_none_valid(m)) {
 			if ((m->flags & PG_ZERO) == 0)
-				pmap_zero_page(m);
+				pcache_pks_zero_page_area(m, 0, PAGE_SIZE);
 			vm_page_valid(m);
 		}
 		/* m will still be wired or busy according to flags. */
@@ -5807,8 +5808,11 @@ vm_page_invalid(vm_page_t m)
 void
 vm_page_zero_invalid(vm_page_t m, boolean_t setvalid)
 {
+	struct pcache_pks_scope pks_scope;
 	int b;
 	int i;
+
+	pcache_pks_scope_begin_page(&pks_scope, m, PKS_SITE_FILL);
 
 	/*
 	 * Scan the valid bits looking for invalid sections that
@@ -5826,6 +5830,8 @@ vm_page_zero_invalid(vm_page_t m, boolean_t setvalid)
 			b = i + 1;
 		}
 	}
+
+	pcache_pks_scope_end(&pks_scope);
 
 	/*
 	 * setvalid is TRUE when we can safely set the zero'd areas

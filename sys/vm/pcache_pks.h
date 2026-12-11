@@ -19,6 +19,28 @@
 
 struct vnode;
 
+enum pcache_pks_site {
+	PKS_SITE_NONE = 0,
+	PKS_SITE_BUFFERED_WRITE,
+	PKS_SITE_FILL,
+	PKS_SITE_ZERO,
+	PKS_SITE_TRUNCATE,
+	PKS_SITE_ORPHAN,
+	PKS_SITE_SENDFILE,
+	PKS_SITE_PAGER,
+	PKS_SITE_MD,
+	PKS_SITE_DIRECT_IO,
+	PKS_SITE_CLAMP,
+	PKS_SITE_MAX
+};
+
+struct pcache_pks_scope {
+	enum pcache_pks_site	site;
+	uint8_t			prev_prot;
+	bool			active;
+	bool			clamped;
+};
+
 #ifdef PCACHE_PKS
 
 bool	pcache_pks_is_enabled(void);
@@ -35,6 +57,23 @@ pcache_pks_object_pindex(vm_object_t obj, vm_pindex_t pindex)
 {
 	return (pcache_pks_object(obj) && (off_t)IDX_TO_OFF(pindex) >= 0);
 }
+
+void	pcache_pks_scope_begin_vnode(struct pcache_pks_scope *s, struct vnode *vp,
+	    enum pcache_pks_site site);
+void	pcache_pks_scope_begin_object(struct pcache_pks_scope *s,
+	    vm_object_t obj, enum pcache_pks_site site);
+void	pcache_pks_scope_begin_page(struct pcache_pks_scope *s, vm_page_t m,
+	    enum pcache_pks_site site);
+void	pcache_pks_scope_begin_fill(struct pcache_pks_scope *s, vm_object_t obj,
+	    enum pcache_pks_site site);
+void	pcache_pks_scope_begin_pages(struct pcache_pks_scope *s, vm_page_t *ma,
+	    int npages, enum pcache_pks_site site);
+void	pcache_pks_scope_begin_any(struct pcache_pks_scope *s,
+	    enum pcache_pks_site site);
+void	pcache_pks_scope_clamp(struct pcache_pks_scope *s);
+void	pcache_pks_scope_end(struct pcache_pks_scope *s);
+
+void	pcache_pks_zero_page_area(vm_page_t m, int off, int size);
 
 #else /* !PCACHE_PKS */
 
@@ -60,6 +99,72 @@ static __inline bool
 pcache_pks_object_pindex(vm_object_t obj __unused, vm_pindex_t pindex __unused)
 {
 	return (false);
+}
+
+static __inline void
+pcache_pks_scope_begin_vnode(struct pcache_pks_scope *s, struct vnode *vp __unused,
+    enum pcache_pks_site site __unused)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_begin_object(struct pcache_pks_scope *s, vm_object_t obj __unused,
+    enum pcache_pks_site site __unused)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_begin_page(struct pcache_pks_scope *s, vm_page_t m __unused,
+    enum pcache_pks_site site __unused)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_begin_fill(struct pcache_pks_scope *s, vm_object_t obj __unused,
+    enum pcache_pks_site site __unused)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_begin_pages(struct pcache_pks_scope *s, vm_page_t *ma __unused,
+    int npages __unused, enum pcache_pks_site site __unused)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_begin_any(struct pcache_pks_scope *s,
+    enum pcache_pks_site site __unused)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_clamp(struct pcache_pks_scope *s)
+{
+	s->active = false;
+	s->clamped = false;
+}
+
+static __inline void
+pcache_pks_scope_end(struct pcache_pks_scope *s __unused)
+{
+}
+
+static __inline void
+pcache_pks_zero_page_area(vm_page_t m, int off, int size)
+{
+	pmap_zero_page_area(m, off, size);
 }
 
 #endif /* PCACHE_PKS */

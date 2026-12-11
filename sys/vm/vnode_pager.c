@@ -83,6 +83,7 @@
 #include <vm/vnode_pager.h>
 #include <vm/vm_extern.h>
 #include <vm/uma.h>
+#include <vm/pcache_pks.h>
 
 static int vnode_pager_addr(struct vnode *vp, vm_ooffset_t address,
     daddr_t *rtaddress, int *run);
@@ -454,7 +455,7 @@ vnode_pager_subpage_purge(struct vm_page *m, int base, int end)
 	 * Clear out partial-page garbage in case
 	 * the page has been mapped.
 	 */
-	pmap_zero_page_area(m, base, size);
+	pcache_pks_zero_page_area(m, base, size);
 
 	/*
 	 * Update the valid bits to reflect the blocks
@@ -978,7 +979,7 @@ vnode_pager_generic_getpages(struct vnode *vp, vm_page_t *m, int count,
 		    ("%s: array[%d] request to a sparse file %p", __func__,
 		    count, vp));
 		uma_zfree(vnode_pbuf_zone, bp);
-		pmap_zero_page(m[0]);
+		pcache_pks_zero_page_area(m[0], 0, PAGE_SIZE);
 		KASSERT(m[0]->dirty == 0, ("%s: page %p is dirty",
 		    __func__, m[0]));
 		vm_page_valid(m[0]);
@@ -1121,16 +1122,24 @@ vnode_pager_generic_getpages(struct vnode *vp, vm_page_t *m, int count,
 	VM_CNT_ADD(v_vnodepgsin, bp->b_npages);
 
 	if (iodone != NULL) { /* async */
+		struct pcache_pks_scope pks_scope;
+
 		bp->b_pgiodone = iodone;
 		bp->b_caller1 = arg;
 		bp->b_iodone = vnode_pager_generic_getpages_done_async;
 		bp->b_flags |= B_ASYNC;
 		BUF_KERNPROC(bp);
+		pcache_pks_scope_begin_fill(&pks_scope, object, PKS_SITE_PAGER);
 		bstrategy(bp);
+		pcache_pks_scope_end(&pks_scope);
 		return (VM_PAGER_OK);
 	} else {
+		struct pcache_pks_scope pks_scope;
+
 		bp->b_iodone = bdone;
+		pcache_pks_scope_begin_fill(&pks_scope, object, PKS_SITE_PAGER);
 		bstrategy(bp);
+		pcache_pks_scope_end(&pks_scope);
 		bwait(bp, PVM, "vnread");
 		error = vnode_pager_generic_getpages_done(bp);
 		for (i = 0; i < bp->b_npages; i++)
@@ -1173,13 +1182,29 @@ vnode_pager_generic_getpages_done(struct buf *bp)
 	runningbufwakeup(bp);
 
 	if (error == 0 && bp->b_bcount != bp->b_npages * PAGE_SIZE) {
-		if (!buf_mapped(bp)) {
-			bp->b_data = bp->b_kvabase;
-			pmap_qenter((vm_offset_t)bp->b_data, bp->b_pages,
-			    bp->b_npages);
+		if (!buf_mapped(bp) && pcache_pks_object(object)) {
+			int off = bp->b_bcount;
+			int end = PAGE_SIZE * bp->b_npages;
+
+			while (off < end) {
+				int idx = off >> PAGE_SHIFT;
+				int pgoff = off & PAGE_MASK;
+				int len = min(PAGE_SIZE - pgoff, end - off);
+
+				if (bp->b_pages[idx] != bogus_page)
+					pcache_pks_zero_page_area(
+					    bp->b_pages[idx], pgoff, len);
+				off += len;
+			}
+		} else {
+			if (!buf_mapped(bp)) {
+				bp->b_data = bp->b_kvabase;
+				pmap_qenter((vm_offset_t)bp->b_data,
+				    bp->b_pages, bp->b_npages);
+			}
+			bzero(bp->b_data + bp->b_bcount,
+			    PAGE_SIZE * bp->b_npages - bp->b_bcount);
 		}
-		bzero(bp->b_data + bp->b_bcount,
-		    PAGE_SIZE * bp->b_npages - bp->b_bcount);
 	}
 	if (buf_mapped(bp)) {
 		pmap_qremove((vm_offset_t)bp->b_data, bp->b_npages);
@@ -1440,8 +1465,16 @@ start_write:
 		auio.uio_offset = prev_offset;
 		prev_resid = auio.uio_resid = aiov.iov_len = next_offset -
 		    prev_offset;
-		error = VOP_WRITE(vp, &auio,
-		    vnode_pager_putpages_ioflags(flags), curthread->td_ucred);
+		{
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_begin_vnode(&pks_scope, vp,
+			    PKS_SITE_PAGER);
+			error = VOP_WRITE(vp, &auio,
+			    vnode_pager_putpages_ioflags(flags),
+			    curthread->td_ucred);
+			pcache_pks_scope_end(&pks_scope);
+		}
 
 		wrsz = prev_resid - auio.uio_resid;
 		if (wrsz == 0) {

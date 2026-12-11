@@ -10,6 +10,7 @@
 
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/counter.h>
 #include <sys/kernel.h>
 #include <sys/mount.h>
 #include <sys/sysctl.h>
@@ -33,6 +34,30 @@ SYSCTL_INT(_vm_pcache_pks, OID_AUTO, enabled, CTLFLAG_RDTUN,
 
 bool __read_frequently pcache_pks_ready = false;
 
+counter_u64_t pcache_pks_cnt_sites[PKS_SITE_MAX];
+
+static const char *const site_names[PKS_SITE_MAX] = {
+	[PKS_SITE_NONE]			= "none",
+	[PKS_SITE_BUFFERED_WRITE]	= "buffered_write",
+	[PKS_SITE_FILL]			= "fill",
+	[PKS_SITE_ZERO]			= "zero",
+	[PKS_SITE_TRUNCATE]		= "truncate",
+	[PKS_SITE_ORPHAN]		= "orphan",
+	[PKS_SITE_SENDFILE]		= "sendfile",
+	[PKS_SITE_PAGER]		= "pager",
+	[PKS_SITE_MD]			= "md",
+	[PKS_SITE_DIRECT_IO]		= "direct_io",
+	[PKS_SITE_CLAMP]		= "clamp",
+};
+
+const char *
+pcache_pks_site_name(enum pcache_pks_site site)
+{
+	if ((u_int)site >= PKS_SITE_MAX || site_names[site] == NULL)
+		return ("unknown");
+	return (site_names[site]);
+}
+
 bool
 pcache_pks_is_enabled(void)
 {
@@ -50,7 +75,10 @@ pcache_pks_vnode(struct vnode *vp)
 static void
 pcache_pks_init(void *dummy __unused)
 {
-	int error;
+	int error, i;
+
+	for (i = 0; i < PKS_SITE_MAX; i++)
+		pcache_pks_cnt_sites[i] = counter_u64_alloc(M_WAITOK);
 
 	if (!pks_available() || pcache_pks_enabled_cfg == 0) {
 		if (bootverbose)

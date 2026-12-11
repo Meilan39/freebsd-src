@@ -90,6 +90,7 @@
 #include <vm/vm_pageout.h>
 #include <vm/vm_pager.h>
 #include <vm/vm_extern.h>
+#include <vm/pcache_pks.h>
 #include <vm/vm_map.h>
 #include <vm/swap_pager.h>
 
@@ -4837,34 +4838,29 @@ vfs_busy_pages(struct buf *bp, int clear_modify)
 	if (bp->b_bufsize != 0)
 		vfs_setdirty_range(bp);
 	bogus = false;
-	for (i = 0; i < bp->b_npages; i++) {
-		m = bp->b_pages[i];
-		vm_page_assert_sbusied(m);
+	if (clear_modify) {
+		struct pcache_pks_scope pks_scope;
 
-		/*
-		 * When readying a buffer for a read ( i.e
-		 * clear_modify == 0 ), it is important to do
-		 * bogus_page replacement for valid pages in 
-		 * partially instantiated buffers.  Partially 
-		 * instantiated buffers can, in turn, occur when
-		 * reconstituting a buffer from its VM backing store
-		 * base.  We only have to do this if B_CACHE is
-		 * clear ( which causes the I/O to occur in the
-		 * first place ).  The replacement prevents the read
-		 * I/O from overwriting potentially dirty VM-backed
-		 * pages.  XXX bogus page replacement is, uh, bogus.
-		 * It may not work properly with small-block devices.
-		 * We need to find a better way.
-		 */
-		if (clear_modify) {
+		pcache_pks_scope_begin_fill(&pks_scope, obj, PKS_SITE_FILL);
+		for (i = 0; i < bp->b_npages; i++) {
+			m = bp->b_pages[i];
+			vm_page_assert_sbusied(m);
 			pmap_remove_write(m);
 			vfs_page_set_validclean(bp, foff, m);
-		} else if (vm_page_all_valid(m) &&
-		    (bp->b_flags & B_CACHE) == 0) {
-			bp->b_pages[i] = bogus_page;
-			bogus = true;
+			foff = (foff + PAGE_SIZE) & ~(off_t)PAGE_MASK;
 		}
-		foff = (foff + PAGE_SIZE) & ~(off_t)PAGE_MASK;
+		pcache_pks_scope_end(&pks_scope);
+	} else {
+		for (i = 0; i < bp->b_npages; i++) {
+			m = bp->b_pages[i];
+			vm_page_assert_sbusied(m);
+			if (vm_page_all_valid(m) &&
+			    (bp->b_flags & B_CACHE) == 0) {
+				bp->b_pages[i] = bogus_page;
+				bogus = true;
+			}
+			foff = (foff + PAGE_SIZE) & ~(off_t)PAGE_MASK;
+		}
 	}
 	if (bogus && buf_mapped(bp)) {
 		BUF_CHECK_MAPPED(bp);
@@ -4958,12 +4954,12 @@ vfs_bio_clrbuf(struct buf *bp)
 		if ((bp->b_pages[i]->valid & mask) == mask)
 			continue;
 		if ((bp->b_pages[i]->valid & mask) == 0)
-			pmap_zero_page_area(bp->b_pages[i], sa, ea - sa);
+			pcache_pks_zero_page_area(bp->b_pages[i], sa, ea - sa);
 		else {
 			for (; sa < ea; sa += DEV_BSIZE, j++) {
 				if ((bp->b_pages[i]->valid & (1 << j)) == 0) {
-					pmap_zero_page_area(bp->b_pages[i],
-					    sa, DEV_BSIZE);
+					pcache_pks_zero_page_area(
+					    bp->b_pages[i], sa, DEV_BSIZE);
 				}
 			}
 		}
@@ -4990,7 +4986,7 @@ vfs_bio_bzero_buf(struct buf *bp, int base, int size)
 			m = bp->b_pages[i];
 			if (n > size)
 				n = size;
-			pmap_zero_page_area(m, base & PAGE_MASK, n);
+			pcache_pks_zero_page_area(m, base & PAGE_MASK, n);
 			base += n;
 			size -= n;
 			n = PAGE_SIZE;

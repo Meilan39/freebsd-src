@@ -169,6 +169,8 @@
 #include <machine/sysarch.h>
 #include <machine/tss.h>
 
+#include <vm/pcache_pks_page.h>
+
 #ifdef NUMA
 #define	PMAP_MEMDOM	MAXMEMDOM
 #else
@@ -3973,7 +3975,10 @@ pmap_qenter(vm_offset_t sva, vm_page_t *ma, int count)
 		m = *ma++;
 		cache_bits = pmap_cache_bits(kernel_pmap, m->md.pat_mode, false);
 		pa = VM_PAGE_TO_PHYS(m) | cache_bits;
-		if ((*pte & (PG_FRAME | X86_PG_PTE_CACHE)) != pa) {
+		if (pcache_pks_page(m))
+			pa |= X86_PG_PKEY(PKS_KEY_PAGE_CACHE);
+		if ((*pte & (PG_FRAME | X86_PG_PTE_CACHE | X86_PG_PKEY_MASK)) !=
+		    pa) {
 			oldpte |= *pte;
 			pte_store(pte, pa | pg_g | pg_nx | X86_PG_A |
 			    X86_PG_M | X86_PG_RW | X86_PG_V);
@@ -8281,7 +8286,8 @@ pmap_zero_page(vm_page_t m)
 #ifdef TSLOG_PAGEZERO
 	TSENTER();
 #endif
-	va = PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m));
+	va = (vm_offset_t)pcache_pks_waddr(m,
+	    (void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m)));
 	pagezero((void *)va);
 #ifdef TSLOG_PAGEZERO
 	TSEXIT();
@@ -8295,7 +8301,10 @@ pmap_zero_page(vm_page_t m)
 void
 pmap_zero_page_area(vm_page_t m, int off, int size)
 {
-	vm_offset_t va = PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m));
+	vm_offset_t va;
+
+	va = (vm_offset_t)pcache_pks_waddr(m,
+	    (void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m)));
 
 	if (off == 0 && size == PAGE_SIZE)
 		pagezero((void *)va);
@@ -8310,7 +8319,8 @@ void
 pmap_copy_page(vm_page_t msrc, vm_page_t mdst)
 {
 	vm_offset_t src = PHYS_TO_DMAP(VM_PAGE_TO_PHYS(msrc));
-	vm_offset_t dst = PHYS_TO_DMAP(VM_PAGE_TO_PHYS(mdst));
+	vm_offset_t dst = (vm_offset_t)pcache_pks_waddr(mdst,
+	    (void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(mdst)));
 
 	pagecopy((void *)src, (void *)dst);
 }
@@ -8336,7 +8346,8 @@ pmap_copy_pages(vm_page_t ma[], vm_offset_t a_offset, vm_page_t mb[],
 		cnt = min(cnt, PAGE_SIZE - b_pg_offset);
 		mapped = pmap_map_io_transient(pages, vaddr, 2, false);
 		a_cp = (char *)vaddr[0] + a_pg_offset;
-		b_cp = (char *)vaddr[1] + b_pg_offset;
+		b_cp = (char *)pcache_pks_waddr(pages[1], (void *)vaddr[1]) +
+		    b_pg_offset;
 		bcopy(a_cp, b_cp, cnt);
 		if (__predict_false(mapped))
 			pmap_unmap_io_transient(pages, vaddr, 2, false);
@@ -10630,7 +10641,8 @@ pmap_quick_enter_page(vm_page_t m)
 	invlpg(qframe);
 
 	pte_store(vtopte(qframe), paddr | X86_PG_RW | X86_PG_V | X86_PG_A |
-	    X86_PG_M | pmap_cache_bits(kernel_pmap, m->md.pat_mode, false));
+	    X86_PG_M | pmap_cache_bits(kernel_pmap, m->md.pat_mode, false) |
+	    (pcache_pks_page(m) ? X86_PG_PKEY(PKS_KEY_PAGE_CACHE) : 0));
 	return (qframe);
 }
 

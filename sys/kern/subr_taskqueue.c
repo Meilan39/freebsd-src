@@ -46,6 +46,7 @@
 #include <sys/sysctl.h>
 #include <sys/taskqueue.h>
 #include <sys/unistd.h>
+#include <vm/pcache_pks.h>
 
 static MALLOC_DEFINE(M_TASKQUEUE, "taskqueue", "Task Queues");
 static void	*taskqueue_giant_ih;
@@ -528,7 +529,13 @@ taskqueue_run_locked(struct taskqueue *queue)
 			NET_EPOCH_EXIT(et);
 			epochtasks = 0;
 		}
-		task->ta_func(task->ta_context, pending);
+		{
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_clamp(&pks_scope);
+			task->ta_func(task->ta_context, pending);
+			pcache_pks_scope_end(&pks_scope);
+		}
 		if (epochtasks > net_epoch_task_limit) {
 			NET_EPOCH_EXIT(et);
 			epochtasks = 0;
