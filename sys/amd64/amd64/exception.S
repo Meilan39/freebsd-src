@@ -38,6 +38,7 @@
 
 #include "opt_atpic.h"
 #include "opt_hwpmc_hooks.h"
+#include "opt_pcache_pks.h"
 
 #include "assym.inc"
 
@@ -233,6 +234,7 @@ alltraps_k:
 	movq	%rcx,TF_RCX(%rsp)
 alltraps_save_segs:
 	SAVE_SEGS
+	PKS_SAVE_TF
 	testl	$PSL_I,TF_RFLAGS(%rsp)
 	jz	alltraps_pushregs_no_rax
 	sti
@@ -272,10 +274,13 @@ alltraps_pushregs_no_rax:
 	 * Set our jump address for the jump back in the event that
 	 * the breakpoint wasn't caused by DTrace at all.
 	 */
-	movq	$calltrap,dtrace_invop_calltrap_addr(%rip)
+	movq	$1f,dtrace_invop_calltrap_addr(%rip)
 
 	/* Jump to the code hooked in by DTrace. */
+	PKS_RESTORE_TF
 	jmpq	*dtrace_invop_jump_addr
+1:
+	PKS_SAVE_TF
 #endif
 	.globl	calltrap
 	.type	calltrap,@function
@@ -312,8 +317,10 @@ alltraps_noen_save_segs:
 	movq	%rax,TF_RAX(%rsp)
 	movq	%rcx,TF_RCX(%rsp)
 	testb	$SEL_RPL_MASK,TF_CS(%rsp)
-	jz	alltraps_pushregs_no_rax
+	jz	1f
 	call	handle_ibrs_entry
+1:
+	PKS_SAVE_TF
 	jmp	alltraps_pushregs_no_rax
 
 IDTVEC(dblfault)
@@ -352,7 +359,9 @@ IDTVEC(dblfault)
 	cmpq	$~0,%rax
 	je	2f
 	movq	%rax,%cr3
-2:	KMSAN_ENTER
+2:
+	PKS_SAVE_TF
+	KMSAN_ENTER
 	movq	%rsp,%rdi
 	call	dblfault_handler
 	KMSAN_LEAVE
@@ -407,6 +416,7 @@ page_cr2:
 	movq	%rdi,TF_ADDR(%rsp)	/* enabling interrupts. */
 	SAVE_SEGS
 	movl	$T_PAGEFLT,TF_TRAPNO(%rsp)
+	PKS_SAVE_TF
 	testl	$PSL_I,TF_RFLAGS(%rsp)
 	jz	alltraps_pushregs_no_rax
 	sti
@@ -492,6 +502,7 @@ prot_addrf:
 4:	call	handle_ibrs_entry
 	movw	%es,TF_ES(%rsp)
 	movw	%ds,TF_DS(%rsp)
+	PKS_SAVE_TF
 	testl	$PSL_I,TF_RFLAGS(%rsp)
 	jz	alltraps_pushregs_no_rax
 	sti
@@ -676,7 +687,8 @@ IDTVEC(dbg)
 	rdmsr
 	movl	%eax,%r14d
 	call	handle_ibrs_entry
-2:	movq	%rsp,%rdi
+2:	PKS_SAVE_TF
+	movq	%rsp,%rdi
 	call	trap
 	testl	$CPUID_STDEXT3_IBPB,cpu_stdext_feature3(%rip)
 	je	3f
@@ -687,7 +699,8 @@ IDTVEC(dbg)
 	/*
 	 * Put back the preserved MSR_GSBASE value.
 	 */
-3:	movl	$MSR_GSBASE,%ecx
+3:	PKS_RESTORE_TF
+	movl	$MSR_GSBASE,%ecx
 	movq	%r12,%rdx
 	movl	%edx,%eax
 	shrq	$32,%rdx
@@ -729,7 +742,8 @@ dbg_fromuserspace:
 	shlq	$32,%rdx
 	orq	%rdx,%rax
 	movq	%rax,PCB_GSBASE(%rdi)
-3:	jmp	calltrap
+3:	PKS_SAVE_TF
+	jmp	calltrap
 
 /*
  * NMI handling is special.
@@ -840,6 +854,7 @@ nmi_fromuserspace:
 3:
 /* Note: this label is also used by ddb and gdb: */
 nmi_calltrap:
+	PKS_SAVE_TF
 	KMSAN_ENTER
 	movq	%rsp,%rdi
 	call	trap
@@ -928,7 +943,8 @@ nocallchain:
 	/*
 	 * Put back the preserved MSR_GSBASE value.
 	 */
-1:	movl	$MSR_GSBASE,%ecx
+1:	PKS_RESTORE_TF
+	movl	$MSR_GSBASE,%ecx
 	movq	%r12,%rdx
 	movl	%edx,%eax
 	shrq	$32,%rdx
@@ -1029,6 +1045,7 @@ mchk_fromuserspace:
 1:	call	handle_ibrs_entry
 /* Note: this label is also used by ddb and gdb: */
 mchk_calltrap:
+	PKS_SAVE_TF
 	KMSAN_ENTER
 	movq	%rsp,%rdi
 	call	mca_intr
@@ -1047,7 +1064,8 @@ mchk_calltrap:
 	/*
 	 * Put back the preserved MSR_GSBASE value.
 	 */
-1:	movl	$MSR_GSBASE,%ecx
+1:	PKS_RESTORE_TF
+	movl	$MSR_GSBASE,%ecx
 	movq	%r12,%rdx
 	movl	%edx,%eax
 	shrq	$32,%rdx
@@ -1210,6 +1228,7 @@ ld_es:
 ld_ds:
 	movw	TF_DS(%rsp),%ds
 ld_regs:
+	PKS_RESTORE_TF
 	RESTORE_REGS
 	testb	$SEL_RPL_MASK,TF_CS(%rsp) /* Did we come from kernel? */
 	jz	2f			/* keep running with kernel GS.base */
@@ -1670,6 +1689,7 @@ fred_events_handlers:
 	movq	%r13,TF_R13(%rsp)
 	movq	%r14,TF_R14(%rsp)
 	movq	%r15,TF_R15(%rsp)
+	PKS_SAVE_TF
 	movq	%rsp, %rdi
 #ifdef KDTRACE_HOOKS
 	movl	TF_FRED_EVINFO2(%rsp),%eax
@@ -1677,15 +1697,18 @@ fred_events_handlers:
 	cmpl	$(TF_FRED_EVINFO2_TYPE_INT3 | IDT_BP),%eax
 	jne	2f
 	cmpq	$0,dtrace_invop_jump_addr
-	je	1f
+	je	2f
+	PKS_RESTORE_TF
 	movq	$1f,dtrace_invop_calltrap_addr(%rip)
 	jmpq	*dtrace_invop_jump_addr
-1:	movq	%rsp,%rdi
+1:	PKS_SAVE_TF
+	movq	%rsp,%rdi
 2:
 #endif
 	KMSAN_ENTER
 	call	trap_fred_k
 	KMSAN_LEAVE
+	PKS_RESTORE_TF
 	RESTORE_REGS
 	addq	$TF_ERR,%rsp
 	erets

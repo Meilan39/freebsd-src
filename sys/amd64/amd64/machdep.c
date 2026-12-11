@@ -127,6 +127,7 @@
 #include <machine/metadata.h>
 #include <machine/pc/bios.h>
 #include <machine/pcb.h>
+#include <machine/pks_keys.h>
 #include <machine/proc.h>
 #include <machine/sigframe.h>
 #include <machine/smp.h>
@@ -1248,6 +1249,7 @@ amd64_bsp_pcpu_init1(struct pcpu *pc)
 	PCPU_SET(gs32p, &gdt[GUGS32_SEL]);
 	PCPU_SET(ucr3_load_mask, PMAP_UCR3_NOMASK);
 	PCPU_SET(smp_tlb_gen, 1);
+	PCPU_SET(pkrs, PKS_CACHE_INVALID);
 	cpu_init_small_core();
 }
 
@@ -1591,6 +1593,7 @@ hammer_time(u_int64_t modulep, u_int64_t physfree)
 	 */
 	set_top_of_stack_td(&thread0);
 	thread0.td_pcb = get_pcb_td(&thread0);
+	thread0.td_pcb->pcb_pkrs = PKS_INIT_VALUE;
 
 	/*
 	 * The console and kdb should be initialized even earlier than here,

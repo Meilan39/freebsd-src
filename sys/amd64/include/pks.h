@@ -1,0 +1,84 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Supervisor Protection Keys (PKS) kernel interface for amd64.
+ */
+
+#ifndef _MACHINE_PKS_H_
+#define	_MACHINE_PKS_H_
+
+#ifdef _KERNEL
+#include "opt_pcache_pks.h"
+#endif
+
+#include <sys/types.h>
+#include <machine/pks_keys.h>
+
+struct trapframe;
+
+#ifdef PCACHE_PKS
+
+extern bool pks_enabled;
+
+static __inline bool
+pks_available(void)
+{
+	return (__predict_true(pks_enabled));
+}
+
+void	pks_setup(void);
+uint32_t pkey_update_pkval(uint32_t pkval, uint8_t pkey, uint32_t accessbits);
+uint8_t	pks_update_protection(uint8_t pkey, uint8_t protection);
+void	pks_update_exception(struct trapframe *frame, uint8_t pkey,
+	    uint8_t protection);
+
+static __inline void
+pks_set_readwrite(uint8_t pkey)
+{
+	(void)pks_update_protection(pkey, PKEY_READ_WRITE);
+}
+
+static __inline void
+pks_set_noaccess(uint8_t pkey)
+{
+	(void)pks_update_protection(pkey, PKEY_DISABLE_ACCESS);
+}
+
+#else /* !PCACHE_PKS */
+
+static __inline bool
+pks_available(void)
+{
+	return (false);
+}
+
+static __inline void
+pks_setup(void)
+{
+}
+
+static __inline uint8_t
+pks_update_protection(uint8_t pkey __unused, uint8_t protection __unused)
+{
+	return (PKEY_READ_WRITE);
+}
+
+static __inline void
+pks_update_exception(struct trapframe *frame __unused, uint8_t pkey __unused,
+    uint8_t protection __unused)
+{
+}
+
+static __inline void
+pks_set_readwrite(uint8_t pkey __unused)
+{
+}
+
+static __inline void
+pks_set_noaccess(uint8_t pkey __unused)
+{
+}
+
+#endif /* PCACHE_PKS */
+
+#endif /* !_MACHINE_PKS_H_ */

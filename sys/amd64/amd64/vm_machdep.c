@@ -69,6 +69,7 @@
 #include <machine/cpu.h>
 #include <machine/md_var.h>
 #include <machine/pcb.h>
+#include <machine/pks_keys.h>
 #include <machine/smp.h>
 #include <machine/specialreg.h>
 #include <machine/tss.h>
@@ -150,6 +151,9 @@ copy_thread(struct thread *td1, struct thread *td2)
 
 	/* Copy td1's pcb */
 	bcopy(td1->td_pcb, pcb2, sizeof(*pcb2));
+
+	/* Key access belongs to the parent alone. */
+	pcb2->pcb_pkrs = PKS_INIT_VALUE;
 
 	/* Properly initialize pcb_save */
 	pcb2->pcb_save = get_pcb_user_save_pcb(pcb2);
@@ -404,6 +408,7 @@ cpu_thread_alloc(struct thread *td)
 	}
 	td->td_md.md_usr_fpu_save = fpu_save_area_alloc();
 	pcb->pcb_save = get_pcb_user_save_pcb(pcb);
+	pcb->pcb_pkrs = PKS_INIT_VALUE;
 	if (use_xsave) {
 		xhdr = (struct xstate_hdr *)(pcb->pcb_save + 1);
 		bzero(xhdr, sizeof(*xhdr));

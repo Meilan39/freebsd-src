@@ -140,6 +140,8 @@ struct trapframe {
 	uint32_t	tf_flags;
 	uint16_t	tf_es;
 	uint16_t	tf_ds;
+	uint32_t	tf_pkrs;
+	uint32_t	tf_pks_pad[3];
 	/* below portion defined in hardware */
 	register_t	tf_err;
 	register_t	tf_rip;

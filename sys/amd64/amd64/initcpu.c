@@ -31,6 +31,7 @@
 
 #include <sys/cdefs.h>
 #include "opt_cpu.h"
+#include "opt_pcache_pks.h"
 
 #include <sys/param.h>
 #include <sys/kernel.h>
@@ -40,6 +41,7 @@
 
 #include <machine/cputypes.h>
 #include <machine/md_var.h>
+#include <machine/pks.h>
 #include <machine/psl.h>
 #include <machine/specialreg.h>
 
@@ -289,6 +291,10 @@ initializecpu(void)
 
 	if (cpu_stdext_feature2 & CPUID_STDEXT2_PKU)
 		cr4 |= CR4_PKE;
+
+	pks_setup();
+	if (pks_available())
+		cr4 |= CR4_PKS;
 
 	/*
 	 * Any CPU having Linear Address Space Separation (LASS)

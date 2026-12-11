@@ -189,6 +189,50 @@ X\vec_name:
 	andl	$~PCB_FULL_IRET,PCB_FLAGS(%r8)
 	call	handle_ibrs_entry
 1:
+	PKS_SAVE_TF
+	.endm
+
+	.macro	PKS_SAVE_TF
+#ifdef PCACHE_PKS
+	movq	PCPU(CURPCB),%rdi
+	testq	%rdi,%rdi
+	jz	98f
+	movl	PCB_PKRS(%rdi),%eax
+	movl	%eax,TF_PKRS(%rsp)
+	cmpb	$0,pks_enabled(%rip)
+	je	98f
+	movl	$PKS_INIT_VALUE,PCB_PKRS(%rdi)
+	cmpl	$PKS_INIT_VALUE,PCPU(PKRS)
+	je	98f
+	movl	$PKS_CACHE_INVALID,PCPU(PKRS)
+	movl	$MSR_IA32_PKRS,%ecx
+	movl	$PKS_INIT_VALUE,%eax
+	xorl	%edx,%edx
+	wrmsr
+	movl	$PKS_INIT_VALUE,PCPU(PKRS)
+98:
+#endif
+	.endm
+
+	.macro	PKS_RESTORE_TF
+#ifdef PCACHE_PKS
+	cmpb	$0,pks_enabled(%rip)
+	je	99f
+	cli
+	movq	PCPU(CURPCB),%rdi
+	testq	%rdi,%rdi
+	jz	99f
+	movl	TF_PKRS(%rsp),%eax
+	movl	%eax,PCB_PKRS(%rdi)
+	cmpl	PCPU(PKRS),%eax
+	je	99f
+	movl	$PKS_CACHE_INVALID,PCPU(PKRS)
+	movl	$MSR_IA32_PKRS,%ecx
+	xorl	%edx,%edx
+	wrmsr
+	movl	%eax,PCPU(PKRS)
+99:
+#endif
 	.endm
 
 	.macro	INTR_HANDLER vec_name

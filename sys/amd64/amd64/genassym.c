@@ -34,6 +34,7 @@
 
 #include "opt_hwpmc_hooks.h"
 #include "opt_kstack_pages.h"
+#include "opt_pcache_pks.h"
 
 #include <sys/systm.h>
 #include <sys/assym.h>
@@ -62,6 +63,8 @@
 #include <machine/proc.h>
 #include <machine/segments.h>
 #include <machine/efi.h>
+#include <machine/specialreg.h>
+#include <machine/pks_keys.h>
 
 ASSYM(P_VMSPACE, offsetof(struct proc, p_vmspace));
 ASSYM(VM_PMAP, offsetof(struct vmspace, vm_pmap));
@@ -150,6 +153,7 @@ ASSYM(PCB_FRED_RSP2, offsetof(struct pcb, pcb_fred_rsp2));
 ASSYM(PCB_FRED_RSP3, offsetof(struct pcb, pcb_fred_rsp3));
 ASSYM(PCB_FRED_STKLVLS, offsetof(struct pcb, pcb_fred_stklvls));
 ASSYM(PCB_FRED_CONFIG, offsetof(struct pcb, pcb_fred_config));
+ASSYM(PCB_PKRS, offsetof(struct pcb, pcb_pkrs));
 ASSYM(PCB_SIZE, sizeof(struct pcb));
 ASSYM(PCB_FULL_IRET, PCB_FULL_IRET);
 ASSYM(PCB_DBREGS, PCB_DBREGS);
@@ -184,6 +188,7 @@ ASSYM(TF_DS, offsetof(struct trapframe, tf_ds));
 ASSYM(TF_ES, offsetof(struct trapframe, tf_es));
 ASSYM(TF_FS, offsetof(struct trapframe, tf_fs));
 ASSYM(TF_GS, offsetof(struct trapframe, tf_gs));
+ASSYM(TF_PKRS, offsetof(struct trapframe, tf_pkrs));
 ASSYM(TF_FRED_EVINFO2, offsetof(struct trapframe, tf_fred_evinfo2));
 ASSYM(TF_FLAGS, offsetof(struct trapframe, tf_flags));
 ASSYM(TF_SIZE, sizeof(struct trapframe));
@@ -277,6 +282,10 @@ ASSYM(PC_IBPB_SET, offsetof(struct pcpu, pc_ibpb_set));
 ASSYM(PC_MDS_TMP, offsetof(struct pcpu, pc_mds_tmp));
 ASSYM(PC_MDS_BUF, offsetof(struct pcpu, pc_mds_buf));
 ASSYM(PC_MDS_BUF64, offsetof(struct pcpu, pc_mds_buf64));
+ASSYM(PC_PKRS, offsetof(struct pcpu, pc_pkrs));
+ASSYM(MSR_IA32_PKRS, MSR_IA32_PKRS);
+ASSYM(PKS_INIT_VALUE, PKS_INIT_VALUE);
+ASSYM(PKS_CACHE_INVALID, PKS_CACHE_INVALID);
 
 ASSYM(LA_EOI, LAPIC_EOI * LAPIC_MEM_MUL);
 ASSYM(LA_ISR, LAPIC_ISR0 * LAPIC_MEM_MUL);

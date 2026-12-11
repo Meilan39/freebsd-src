@@ -113,6 +113,9 @@ struct pcb {
 	struct savefpu	*pcb_save;
 
 	register_t	pcb_tlsbase;	/* not same as pcb_fsbase */
+
+	/* Supervisor protection keys (PKS) per-thread state */
+	uint32_t	pcb_pkrs;
 };
 
 /* Per-CPU state saved during suspend and resume. */

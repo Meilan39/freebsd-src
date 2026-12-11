@@ -67,6 +67,7 @@
 #include <x86/mca.h>
 #include <machine/md_var.h>
 #include <machine/pcb.h>
+#include <machine/pks_keys.h>
 #include <machine/psl.h>
 #include <machine/smp.h>
 #include <machine/specialreg.h>
@@ -220,6 +221,7 @@ init_secondary(void)
 	pc->pc_kpmap_store.pm_gen = 1;
 
 	pc->pc_smp_tlb_gen = 1;
+	pc->pc_pkrs = PKS_CACHE_INVALID;
 
 	/* Init tss */
 	pc->pc_common_tss = __pcpu[0].pc_common_tss;

@@ -31,6 +31,8 @@
  * SUCH DAMAGE.
  */
 
+#include "opt_pcache_pks.h"
+
 #include <machine/asmacros.h>
 #include <machine/specialreg.h>
 
@@ -203,6 +205,24 @@ done_tss:
 	movl	$MSR_FRED_RSP0,%ecx
 	wrmsr
 2:	movq	%r12,PCPU(CURTHREAD)		/* into next thread */
+
+#ifdef PCACHE_PKS
+	/*
+	 * Load PKRS strictly after switching PCPU(CURTHREAD) so an NMI
+	 * arriving between the two cannot restore prev's PKRS for next.
+	 */
+	cmpb	$0,pks_enabled(%rip)
+	je	3f
+	movl	PCB_PKRS(%r8),%eax
+	cmpl	PCPU(PKRS),%eax
+	je	3f
+	movl	$PKS_CACHE_INVALID,PCPU(PKRS)
+	movl	$MSR_IA32_PKRS,%ecx
+	xorl	%edx,%edx
+	wrmsr
+	movl	%eax,PCPU(PKRS)
+3:
+#endif
 
 	/* Test if debug registers should be restored. */
 	testl	$PCB_DBREGS,PCB_FLAGS(%r8)
@@ -406,6 +426,15 @@ ENTRY(savectx)
 	sldt	PCB_LDT(%rdi)
 	str	PCB_TR(%rdi)
 
+#ifdef PCACHE_PKS
+	cmpb	$0,pks_enabled(%rip)
+	je	3f
+	movl	$MSR_IA32_PKRS,%ecx
+	rdmsr
+	movl	%eax,PCB_PKRS(%rdi)
+3:
+#endif
+
 	movl	$1,%eax
 	ret
 END(savectx)
@@ -495,6 +524,16 @@ ENTRY(resumectx)
 	movl	4 + PCB_FRED_CONFIG(%rdi),%edx
 	wrmsr
 1:
+#ifdef PCACHE_PKS
+	/* Initialize IA32_PKRS before reloading CR4.PKS on S3 resume. */
+	cmpb	$0,pks_enabled(%rip)
+	je	2f
+	movl	$MSR_IA32_PKRS,%ecx
+	movl	$PKS_INIT_VALUE,%eax
+	xorl	%edx,%edx
+	wrmsr
+2:
+#endif
 	/* Restore CR0, CR2, CR4 and CR3. */
 	movq	PCB_CR0(%rdi),%rax
 	movq	%rax,%cr0
@@ -504,6 +543,18 @@ ENTRY(resumectx)
 	movq	%rax,%cr4
 	movq	PCB_CR3(%rdi),%rax
 	movq	%rax,%cr3
+
+#ifdef PCACHE_PKS
+	cmpb	$0,pks_enabled(%rip)
+	je	3f
+	movl	$PKS_CACHE_INVALID,PCPU(PKRS)
+	movl	$MSR_IA32_PKRS,%ecx
+	movl	PCB_PKRS(%rdi),%eax
+	xorl	%edx,%edx
+	wrmsr
+	movl	%eax,PCPU(PKRS)
+3:
+#endif
 
 	/* Restore descriptor tables. */
 	cmpb	$0,fred
