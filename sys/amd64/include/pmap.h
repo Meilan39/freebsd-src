@@ -201,15 +201,17 @@
 
 #define	KMSANSHADPML4I	(KPML4BASE - NKMSANSHADPML4E)
 #define	KMSANORIGPML4I	(DMPML4I - NKMSANORIGPML4E)
+#define	WALPML4I	(KMSANORIGPML4I - NDMPML4E) /* Below KMSAN origin */
 
 /*
  * Large map: index of the first and max last pml4/la48 and pml5/la57
  * entry.
  */
 #define	LMSPML4I	(PML4PML4I + 1)
-#define	LMEPML4I	(KASANPML4I - 1)
+#define	LMEPML4I	(WALPML4I - 1)
 #define	LMSPML5I	(DMPML5I + NDMPML5E)
 #define	LMEPML5I	(LMSPML5I + 32 - 1)	/* 32 slots for large map */
+#define	WALPML5I	(LMEPML5I + 1)		/* Write alias for pcache PKS */
 
 /*
  * XXX doesn't really belong here I guess...
@@ -445,8 +447,14 @@ vm_page_t pmap_page_alloc_below_4g(bool zeroed);
 #if defined(KASAN) || defined(KMSAN)
 void	pmap_san_enter(vm_offset_t);
 #endif
+void	pmap_pks_alias_init(void);
+void	pmap_pks_alias_exit(void);
+int	pmap_pks_alias_map(vm_paddr_t pa);
+void	pmap_pks_alias_unmap(vm_paddr_t pa);
+int	pmap_dmap_set_pkey_noflush(vm_paddr_t pa, u_int pkey);
 bool	pmap_pks_lookup_leaf(vm_offset_t va, vm_paddr_t *pa, int *pkey,
 	    bool *writable);
+void	pmap_pks_flush_leaves(const vm_offset_t *vas, int nr);
 
 /*
  * Returns a pointer to a set of CPUs on which the pmap is currently active.
@@ -573,6 +581,8 @@ struct kva_layout_s {
 	vm_offset_t kmsan_shadow_high;	/* KMSAN_SHAD_MAX_ADDRESS */
 	vm_offset_t kmsan_origin_low;	/* KMSAN_ORIG_MIN_ADDRESS */
 	vm_offset_t kmsan_origin_high;	/* KMSAN_ORIG_MAX_ADDRESS */
+	vm_offset_t wal_low;		/* pcache PKS write-alias low */
+	vm_offset_t wal_high;		/* pcache PKS write-alias high */
 };
 extern struct kva_layout_s kva_layout;
 

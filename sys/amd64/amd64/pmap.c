@@ -514,6 +514,8 @@ struct kva_layout_s	kva_layout = {
 	.kmsan_origin_low = KV4ADDR(KMSANORIGPML4I, 0, 0, 0),
 	.kmsan_origin_high = KV4ADDR(KMSANORIGPML4I + NKMSANORIGPML4E,
 			    0, 0, 0),
+	.wal_low =	KV4ADDR(WALPML4I, 0, 0, 0),
+	.wal_high =	KV4ADDR(WALPML4I + NDMPML4E, 0, 0, 0),
 };
 
 struct kva_layout_s	kva_layout_la57 = {
@@ -536,6 +538,8 @@ struct kva_layout_s	kva_layout_la57 = {
 	.kmsan_origin_low = KV4ADDR(KMSANORIGPML4I, 0, 0, 0),
 	.kmsan_origin_high = KV4ADDR(KMSANORIGPML4I + NKMSANORIGPML4E,
 			    0, 0, 0),
+	.wal_low =	KV5ADDR(WALPML5I, 0, 0, 0, 0),
+	.wal_high =	KV5ADDR(WALPML5I + NDMPML5E, 0, 0, 0, 0),
 };
 
 /*
@@ -3861,6 +3865,8 @@ pmap_kextract(vm_offset_t va)
 
 	if (va >= kva_layout.dmap_low && va < kva_layout.dmap_high) {
 		pa = DMAP_TO_PHYS(va);
+	} else if (va >= kva_layout.wal_low && va < kva_layout.wal_high) {
+		pa = va - kva_layout.wal_low;
 	} else if (PMAP_ADDRESS_IN_LARGEMAP(va)) {
 		pa = pmap_large_map_kextract(va);
 	} else {
@@ -4282,6 +4288,10 @@ pmap_pinit_pml4(vm_page_t pml4pg)
 	/* install large map entries if configured */
 	for (i = 0; i < lm_ents; i++)
 		pm_pml4[LMSPML4I + i] = kernel_pmap->pm_pmltop[LMSPML4I + i];
+
+	/* install pcache PKS write-alias entries */
+	for (i = 0; i < ndmpdpphys; i++)
+		pm_pml4[WALPML4I + i] = kernel_pmap->pm_pmltop[WALPML4I + i];
 }
 
 void
@@ -4871,6 +4881,8 @@ pmap_release(pmap_t pmap)
 		pmap->pm_pmltop[PML4PML4I] = 0;	/* Recursive Mapping */
 		for (i = 0; i < lm_ents; i++)	/* Large Map */
 			pmap->pm_pmltop[LMSPML4I + i] = 0;
+		for (i = 0; i < ndmpdpphys; i++) /* PKS write alias */
+			pmap->pm_pmltop[WALPML4I + i] = 0;
 	}
 
 	pmap_free_pt_page(NULL, m, true);
@@ -12372,6 +12384,274 @@ DB_SHOW_COMMAND(ptpages, pmap_ptpages)
 #endif
 
 #ifdef PCACHE_PKS
+static vm_page_t *wal_pml4_pg;
+static int wal_npml4;
+static vm_page_t *wal_pdp_pg;
+static int wal_npdp;
+static vm_page_t *wal_pd_pg;
+static int wal_npd;
+
+static vm_page_t
+pmap_pks_alloc_pt_page(void)
+{
+	vm_page_t m;
+
+	m = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_ZERO);
+	if (m == NULL)
+		return (NULL);
+	if ((m->flags & PG_ZERO) == 0)
+		pagezero((void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m)));
+	return (m);
+}
+
+void
+pmap_pks_alias_exit(void)
+{
+	int i;
+
+	if (la57) {
+		for (i = 0; i < wal_npml4; i++)
+			kernel_pmap->pm_pmltop[WALPML5I + i] = 0;
+	} else {
+		for (i = 0; i < wal_npdp; i++)
+			kernel_pmap->pm_pmltop[WALPML4I + i] = 0;
+	}
+	pmap_invalidate_all(kernel_pmap);
+
+	if (wal_pd_pg != NULL) {
+		for (i = 0; i < wal_npd; i++) {
+			if (wal_pd_pg[i] != NULL) {
+				vm_page_unwire_noq(wal_pd_pg[i]);
+				vm_page_free(wal_pd_pg[i]);
+			}
+		}
+		free(wal_pd_pg, M_TEMP);
+		wal_pd_pg = NULL;
+		wal_npd = 0;
+	}
+	if (wal_pdp_pg != NULL) {
+		for (i = 0; i < wal_npdp; i++) {
+			if (wal_pdp_pg[i] != NULL) {
+				vm_page_unwire_noq(wal_pdp_pg[i]);
+				vm_page_free(wal_pdp_pg[i]);
+			}
+		}
+		free(wal_pdp_pg, M_TEMP);
+		wal_pdp_pg = NULL;
+		wal_npdp = 0;
+	}
+	if (wal_pml4_pg != NULL) {
+		for (i = 0; i < wal_npml4; i++) {
+			if (wal_pml4_pg[i] != NULL) {
+				vm_page_unwire_noq(wal_pml4_pg[i]);
+				vm_page_free(wal_pml4_pg[i]);
+			}
+		}
+		free(wal_pml4_pg, M_TEMP);
+		wal_pml4_pg = NULL;
+		wal_npml4 = 0;
+	}
+}
+
+void
+pmap_pks_alias_init(void)
+{
+	pml4_entry_t *pml4;
+	pdp_entry_t *pdp;
+	int i, idx, sub;
+
+	if (ndmpdp <= 0 || ndmpdpphys <= 0)
+		return;
+
+	wal_npd = ndmpdp;
+	wal_npdp = ndmpdpphys;
+	wal_pd_pg = malloc(sizeof(vm_page_t) * wal_npd, M_TEMP,
+	    M_WAITOK | M_ZERO);
+	wal_pdp_pg = malloc(sizeof(vm_page_t) * wal_npdp, M_TEMP,
+	    M_WAITOK | M_ZERO);
+
+	if (la57) {
+		wal_npml4 = howmany(ndmpdpphys, NPML4EPG);
+		if (wal_npml4 > NDMPML5E) {
+			printf("pmap_pks_alias_init: ndmpdpphys %d too large\n",
+			    ndmpdpphys);
+			pmap_pks_alias_exit();
+			return;
+		}
+		wal_pml4_pg = malloc(sizeof(vm_page_t) * wal_npml4, M_TEMP,
+		    M_WAITOK | M_ZERO);
+		for (i = 0; i < wal_npml4; i++) {
+			wal_pml4_pg[i] = pmap_pks_alloc_pt_page();
+			if (wal_pml4_pg[i] == NULL) {
+				pmap_pks_alias_exit();
+				return;
+			}
+		}
+	}
+
+	for (i = 0; i < wal_npdp; i++) {
+		wal_pdp_pg[i] = pmap_pks_alloc_pt_page();
+		if (wal_pdp_pg[i] == NULL) {
+			pmap_pks_alias_exit();
+			return;
+		}
+	}
+
+	for (i = 0; i < wal_npd; i++) {
+		wal_pd_pg[i] = pmap_pks_alloc_pt_page();
+		if (wal_pd_pg[i] == NULL) {
+			pmap_pks_alias_exit();
+			return;
+		}
+		idx = i / NPDPEPG;
+		sub = i % NPDPEPG;
+		pdp = (pdp_entry_t *)PHYS_TO_DMAP(
+		    VM_PAGE_TO_PHYS(wal_pdp_pg[idx]));
+		pdp[sub] = VM_PAGE_TO_PHYS(wal_pd_pg[i]) |
+		    X86_PG_RW | X86_PG_V | X86_PG_A | X86_PG_M;
+	}
+
+	if (la57) {
+		for (i = 0; i < wal_npdp; i++) {
+			idx = i / NPML4EPG;
+			sub = i % NPML4EPG;
+			pml4 = (pml4_entry_t *)PHYS_TO_DMAP(
+			    VM_PAGE_TO_PHYS(wal_pml4_pg[idx]));
+			pml4[sub] = VM_PAGE_TO_PHYS(wal_pdp_pg[i]) |
+			    X86_PG_RW | X86_PG_V | X86_PG_A | X86_PG_M;
+		}
+		for (i = 0; i < wal_npml4; i++) {
+			kernel_pmap->pm_pmltop[WALPML5I + i] =
+			    VM_PAGE_TO_PHYS(wal_pml4_pg[i]) |
+			    X86_PG_RW | X86_PG_V | X86_PG_A | X86_PG_M;
+		}
+	} else {
+		for (i = 0; i < wal_npdp; i++) {
+			kernel_pmap->pm_pmltop[WALPML4I + i] =
+			    VM_PAGE_TO_PHYS(wal_pdp_pg[i]) |
+			    X86_PG_RW | X86_PG_V | X86_PG_A | X86_PG_M;
+		}
+	}
+	atomic_thread_fence_seq_cst();
+}
+
+int
+pmap_pks_alias_map(vm_paddr_t pa)
+{
+	pd_entry_t *pd, newpde;
+	int pd_idx, pde_idx;
+
+	if ((pa & PDRMASK) != 0 || pa >= dmaplimit || wal_pd_pg == NULL)
+		return (EINVAL);
+
+	pd_idx = pa >> PDPSHIFT;
+	if (pd_idx < 0 || pd_idx >= wal_npd || wal_pd_pg[pd_idx] == NULL)
+		return (EINVAL);
+
+	pde_idx = (pa >> PDRSHIFT) & (NPDEPG - 1);
+	pd = (pd_entry_t *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(wal_pd_pg[pd_idx]));
+	newpde = pa | pg_g | pg_nx | X86_PG_PS | X86_PG_A | X86_PG_M |
+	    X86_PG_RW | X86_PG_V | X86_PG_PKEY(PKS_KEY_PAGE_CACHE_W);
+	pte_store(&pd[pde_idx], newpde);
+	atomic_thread_fence_rel();
+	return (0);
+}
+
+void
+pmap_pks_alias_unmap(vm_paddr_t pa)
+{
+	pd_entry_t *pd;
+	int pd_idx, pde_idx;
+
+	if ((pa & PDRMASK) != 0 || pa >= dmaplimit || wal_pd_pg == NULL)
+		return;
+
+	pd_idx = pa >> PDPSHIFT;
+	if (pd_idx < 0 || pd_idx >= wal_npd || wal_pd_pg[pd_idx] == NULL)
+		return;
+
+	pde_idx = (pa >> PDRSHIFT) & (NPDEPG - 1);
+	pd = (pd_entry_t *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(wal_pd_pg[pd_idx]));
+	if (pd[pde_idx] != 0) {
+		pte_store(&pd[pde_idx], 0);
+		pmap_invalidate_page(kernel_pmap, kva_layout.wal_low + pa);
+	}
+}
+
+int
+pmap_dmap_set_pkey_noflush(vm_paddr_t pa, u_int pkey)
+{
+	pdp_entry_t *pdpe;
+	pd_entry_t *pde, newpde, keybits;
+	pt_entry_t *pt, newpte;
+	vm_offset_t va;
+	vm_page_t m;
+	int i;
+	bool rv;
+
+	if ((pa & PDRMASK) != 0 || pa >= dmaplimit || pkey >= PKS_NUM_PKEYS)
+		return (EINVAL);
+
+	m = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_NORMAL);
+	va = PHYS_TO_DMAP(pa);
+	keybits = X86_PG_PKEY(pkey);
+
+	PMAP_LOCK(kernel_pmap);
+	pdpe = pmap_pdpe(kernel_pmap, va);
+	if (pdpe == NULL || (*pdpe & X86_PG_V) == 0) {
+		PMAP_UNLOCK(kernel_pmap);
+		if (m != NULL) {
+			vm_page_unwire_noq(m);
+			vm_page_free(m);
+		}
+		return (EINVAL);
+	}
+	if ((*pdpe & X86_PG_PS) != 0) {
+		if (m == NULL) {
+			PMAP_UNLOCK(kernel_pmap);
+			return (ENOMEM);
+		}
+		rv = pmap_demote_pdpe(kernel_pmap, pdpe, va, m);
+		if (!rv) {
+			PMAP_UNLOCK(kernel_pmap);
+			vm_page_unwire_noq(m);
+			vm_page_free(m);
+			return (ENOMEM);
+		}
+		m = NULL;
+	}
+	pde = pmap_pdpe_to_pde(pdpe, va);
+	if (pde == NULL || (*pde & X86_PG_V) == 0) {
+		PMAP_UNLOCK(kernel_pmap);
+		if (m != NULL) {
+			vm_page_unwire_noq(m);
+			vm_page_free(m);
+		}
+		return (EINVAL);
+	}
+	if ((*pde & X86_PG_PS) != 0) {
+		newpde = (*pde & ~X86_PG_PKEY_MASK) | keybits;
+		if (*pde != newpde)
+			pte_store(pde, newpde);
+	} else {
+		pt = (pt_entry_t *)PHYS_TO_DMAP(*pde & PG_FRAME);
+		for (i = 0; i < NPTEPG; i++) {
+			if ((pt[i] & X86_PG_V) == 0)
+				continue;
+			newpte = (pt[i] & ~X86_PG_PKEY_MASK) | keybits;
+			if (pt[i] != newpte)
+				pte_store(&pt[i], newpte);
+		}
+	}
+	PMAP_UNLOCK(kernel_pmap);
+
+	if (m != NULL) {
+		vm_page_unwire_noq(m);
+		vm_page_free(m);
+	}
+	return (0);
+}
+
 bool
 pmap_pks_lookup_leaf(vm_offset_t va, vm_paddr_t *pa, int *pkey, bool *writable)
 {
@@ -12434,6 +12714,73 @@ found:
 		*writable = (leaf & X86_PG_RW) != 0;
 	return (true);
 }
+
+struct pks_flush_req {
+	const vm_offset_t *vas;
+	int nr;
+};
+
+static void
+pmap_pks_flush_leaves_cb(void *arg)
+{
+	struct pks_flush_req *req = arg;
+	struct invpcid_descr d;
+	pdp_entry_t *pdpe;
+	pd_entry_t *pde;
+	vm_offset_t va;
+	int i, j;
+
+	if (PCPU_GET(pcid_invlpg_workaround)) {
+		d.pcid = 0;
+		d.pad = 0;
+		d.addr = 0;
+		invpcid(&d, INVPCID_CTXGLOB);
+		return;
+	}
+
+	for (i = 0; i < req->nr; i++) {
+		va = req->vas[i];
+		pdpe = pmap_pdpe(kernel_pmap, va);
+		if (pdpe != NULL && (*pdpe & X86_PG_V) != 0 &&
+		    (*pdpe & X86_PG_PS) == 0) {
+			pde = pmap_pdpe_to_pde(pdpe, va);
+			if (pde != NULL && (*pde & X86_PG_V) != 0 &&
+			    (*pde & X86_PG_PS) == 0) {
+				for (j = 0; j < NPTEPG; j++)
+					invlpg(va + ptoa(j));
+				continue;
+			}
+		}
+		invlpg(va);
+	}
+}
+
+void
+pmap_pks_flush_leaves(const vm_offset_t *vas, int nr)
+{
+	struct pks_flush_req req;
+
+	if (nr <= 0)
+		return;
+
+	atomic_thread_fence_seq_cst();
+	req.vas = vas;
+	req.nr = nr;
+	if (!smp_started) {
+		critical_enter();
+		pmap_pks_flush_leaves_cb(&req);
+		critical_exit();
+		return;
+	}
+	smp_rendezvous(smp_no_rendezvous_barrier, pmap_pks_flush_leaves_cb,
+	    smp_no_rendezvous_barrier, &req);
+}
 #else /* !PCACHE_PKS */
+void pmap_pks_alias_init(void) {}
+void pmap_pks_alias_exit(void) {}
+int pmap_pks_alias_map(vm_paddr_t pa __unused) { return (0); }
+void pmap_pks_alias_unmap(vm_paddr_t pa __unused) {}
+int pmap_dmap_set_pkey_noflush(vm_paddr_t pa __unused, u_int pkey __unused) { return (0); }
 bool pmap_pks_lookup_leaf(vm_offset_t va __unused, vm_paddr_t *pa __unused, int *pkey __unused, bool *writable __unused) { return (false); }
+void pmap_pks_flush_leaves(const vm_offset_t *vas __unused, int nr __unused) {}
 #endif /* PCACHE_PKS */
