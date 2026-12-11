@@ -637,6 +637,9 @@ DEBUG_MEMGUARD		opt_vm.h
 # The RedZone malloc(9) protection
 DEBUG_REDZONE		opt_vm.h
 
+# Supervisor Protection Keys page-cache protection
+PCACHE_PKS		opt_pcache_pks.h
+
 # Standard SMP options
 EARLY_AP_STARTUP	opt_global.h
 SMP			opt_global.h

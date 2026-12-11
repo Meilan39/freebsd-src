@@ -1023,6 +1023,7 @@ printcpuinfo(void)
 				       "\035MOVDIR64B"
 				       "\036ENQCMD"
 				       "\037SGXLC"
+				       "\040PKS"
 				       );
 			}
 

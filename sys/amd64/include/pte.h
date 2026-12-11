@@ -73,6 +73,10 @@
 /* Protection keys indexes */
 #define	PMAP_MAX_PKRU_IDX	0xf
 #define	X86_PG_PKU_MASK		X86_PG_PKU(PMAP_MAX_PKRU_IDX)
+#define	X86_PG_PKEY_SHIFT	59
+#define	X86_PG_PKEY(idx)	X86_PG_PKU(idx)
+#define	X86_PG_PKEY_MASK	X86_PG_PKU_MASK
+#define	X86_PTE_PKEY(pte)	(((pte) & X86_PG_PKEY_MASK) >> X86_PG_PKEY_SHIFT)
 
 /*
  * Intel extended page table (EPT) bit definitions.
