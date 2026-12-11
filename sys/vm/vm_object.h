@@ -202,6 +202,7 @@ struct vm_object {
 #define	OBJ_PAGERPRIV2	0x00008000	/* Pager private */
 #define	OBJ_SYSVSHM	0x00010000	/* SysV SHM */
 #define	OBJ_POSIXSHM	0x00020000	/* Posix SHM */
+#define	OBJ_PKS_PROTECTED 0x00040000	/* PKS-protected page cache */
 
 /*
  * Helpers to perform conversion between vm_object page indexes and offsets.
@@ -333,7 +334,7 @@ vm_object_reserv(vm_object_t object)
 	return (false);
 }
 
-void vm_object_clear_flag(vm_object_t object, u_short bits);
+void vm_object_clear_flag(vm_object_t object, u_int bits);
 void vm_object_pip_add(vm_object_t object, short i);
 void vm_object_pip_wakeup(vm_object_t object);
 void vm_object_pip_wakeupn(vm_object_t object, short i);

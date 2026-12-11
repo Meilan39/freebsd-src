@@ -522,7 +522,7 @@ struct mntoptnames {
 #define	MNTK_FPLOOKUP		0x00040000 /* fast path lookup is supported */
 #define	MNTK_SUSPEND_ALL	0x00080000 /* Suspended by all-fs suspension */
 #define	MNTK_TASKQUEUE_WAITER	0x00100000 /* Waiting on unmount taskqueue */
-/* UNUSED			0x00200000 */
+#define	MNTK_PKS_PAGECACHE	0x00200000 /* PKS page-cache protection */
 /* UNUSED			0x00400000 */
 #define	MNTK_NOASYNC		0x00800000 /* disable async */
 #define	MNTK_UNMOUNT		0x01000000 /* unmount in progress */

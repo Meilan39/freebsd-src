@@ -1,0 +1,27 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Internal declarations for sys/vm/pcache_pks.
+ */
+
+#ifndef _VM_PCACHE_PKS_INTERNAL_H_
+#define	_VM_PCACHE_PKS_INTERNAL_H_
+
+#include <sys/param.h>
+#include <sys/sysctl.h>
+
+#include <vm/vm.h>
+#include <vm/vm_page.h>
+#include <vm/pcache_pks.h>
+
+SYSCTL_DECL(_vm_pcache_pks);
+
+extern int pcache_pks_enabled_cfg;
+extern bool __read_frequently pcache_pks_ready;
+
+int	pcache_pks_alias_init(void);
+void	pcache_pks_alias_exit(void);
+int	pcache_pks_alias_map_block(vm_paddr_t pa);
+void	pcache_pks_alias_unmap_block(vm_paddr_t pa);
+
+#endif /* !_VM_PCACHE_PKS_INTERNAL_H_ */
