@@ -50,6 +50,7 @@
 
 #include <vm/vm.h>
 #include <vm/vm_extern.h>
+#include <vm/pcache_pks.h>
 #include <vm/vm_object.h>
 
 #include <ufs/ufs/extattr.h>
@@ -276,6 +277,8 @@ ffs_truncate(struct vnode *vp,
 		flags |= IO_NORMAL;
 	if (!DOINGSOFTDEP(vp) && !DOINGASYNC(vp))
 		flags |= IO_SYNC;
+	if (vp->v_type != VDIR && pcache_pks_vnode(vp))
+		flags |= BA_UNMAPPED;
 	waitforupdate = (flags & IO_SYNC) != 0 || !DOINGASYNC(vp);
 	/*
 	 * If we are truncating the extended-attributes, and cannot
@@ -497,9 +500,14 @@ ffs_truncate(struct vnode *vp,
 			ufsdirhash_dirtrunc(ip, length);
 #endif
 		size = blksize(fs, ip, lbn);
-		if (vp->v_type != VDIR && offset != 0)
-			bzero((char *)bp->b_data + offset,
-			    (uint64_t)(size - offset));
+		if (vp->v_type != VDIR && offset != 0) {
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_begin_vnode(&pks_scope, vp,
+			    PKS_SITE_TRUNCATE);
+			vfs_bio_bzero_buf(bp, offset, (int)(size - offset));
+			pcache_pks_scope_end(&pks_scope);
+		}
 		/* Kirk's code has reallocbuf(bp, size, 1) here */
 		allocbuf(bp, size);
 		if (bp->b_bufsize == fs->fs_bsize)

@@ -74,6 +74,7 @@
 #include <vm/vm.h>
 #include <vm/uma.h>
 #include <vm/vm_page.h>
+#include <vm/pcache_pks.h>
 
 #include <geom/geom.h>
 #include <geom/geom_vfs.h>
@@ -142,8 +143,9 @@ static struct buf_ops ffs_ops = {
  */
 static const char *ffs_opts[] = { "acls", "async", "noatime", "noclusterr",
     "noclusterw", "noexec", "export", "force", "from", "groupquota",
-    "multilabel", "nfsv4acls", "snapshot", "nosuid", "suiddir",
-    "nosymfollow", "sync", "union", "userquota", "untrusted", NULL };
+    "multilabel", "nfsv4acls", "pks_pagecache", "snapshot", "nosuid",
+    "suiddir", "nosymfollow", "sync", "union", "userquota", "untrusted",
+    NULL };
 
 static int ffs_enxio_enable = 1;
 SYSCTL_DECL(_vfs_ffs);
@@ -421,7 +423,26 @@ ffs_mount(struct mount *mp)
 	if (mp->mnt_flag & MNT_SNAPSHOT) {
 		if ((mp->mnt_flag & MNT_UPDATE) == 0)
 			return (EINVAL);
+		if ((mp->mnt_kern_flag & MNTK_PKS_PAGECACHE) != 0) {
+			vfs_mount_error(mp,
+			    "snapshots not supported with pks_pagecache");
+			return (EOPNOTSUPP);
+		}
 		return (ffs_snapshot(mp, fspec));
+	}
+	if (vfs_getopt(mp->mnt_optnew, "pks_pagecache", NULL, NULL) == 0) {
+		if ((mp->mnt_flag & MNT_UPDATE) != 0) {
+			if ((mp->mnt_kern_flag & MNTK_PKS_PAGECACHE) == 0) {
+				vfs_mount_error(mp,
+				    "cannot enable pks_pagecache on remount");
+				return (EOPNOTSUPP);
+			}
+		} else if (!pcache_pks_is_enabled()) {
+			vfs_mount_error(mp,
+			    "pks_pagecache requested but pcache_pks is "
+			    "disabled");
+			return (EOPNOTSUPP);
+		}
 	}
 
 	/*
@@ -1027,6 +1048,13 @@ ffs_mountfs(struct vnode *odevvp, struct mount *mp, struct thread *td)
 		vfs_getnewfsid(mp);
 	}
 	ump->um_bsize = fs->fs_bsize;
+	if (vfs_getopt(mp->mnt_optnew, "pks_pagecache", NULL, NULL) == 0 &&
+	    fs->fs_bsize < PAGE_SIZE) {
+		vfs_mount_error(mp,
+		    "pks_pagecache requires block size >= PAGE_SIZE");
+		error = EINVAL;
+		goto out;
+	}
 	ump->um_maxsymlinklen = fs->fs_maxsymlinklen;
 	MNT_ILOCK(mp);
 	mp->mnt_flag |= MNT_LOCAL;
@@ -1154,6 +1182,8 @@ ffs_mountfs(struct vnode *odevvp, struct mount *mp, struct thread *td)
 	MNT_ILOCK(mp);
 	mp->mnt_kern_flag |= MNTK_LOOKUP_SHARED | MNTK_EXTENDED_SHARED |
 	    MNTK_NO_IOPF | MNTK_UNMAPPED_BUFS | MNTK_USES_BCACHE;
+	if (vfs_getopt(mp->mnt_optnew, "pks_pagecache", NULL, NULL) == 0)
+		mp->mnt_kern_flag |= MNTK_PKS_PAGECACHE;
 	MNT_IUNLOCK(mp);
 #ifdef UFS_EXTATTR
 #ifdef UFS_EXTATTR_AUTOSTART

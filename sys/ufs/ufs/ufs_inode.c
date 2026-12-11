@@ -51,6 +51,8 @@
 #include <ufs/ufs/inode.h>
 #include <ufs/ufs/ufsmount.h>
 #include <ufs/ufs/ufs_extern.h>
+#include <vm/vm.h>
+#include <vm/pcache_pks.h>
 #ifdef UFS_DIRHASH
 #include <ufs/ufs/dir.h>
 #include <ufs/ufs/dirhash.h>
@@ -159,8 +161,13 @@ ufs_inactive(
 	isize = ip->i_size;
 	if (I_IS_UFS2(ip))
 		isize += ip->i_din2->di_extsize;
-	if (ip->i_effnlink <= 0 && isize && !UFS_RDONLY(ip))
+	if (ip->i_effnlink <= 0 && isize && !UFS_RDONLY(ip)) {
+		struct pcache_pks_scope pks_scope;
+
+		pcache_pks_scope_begin_vnode(&pks_scope, vp, PKS_SITE_ORPHAN);
 		error = UFS_TRUNCATE(vp, (off_t)0, IO_EXT | IO_NORMAL, NOCRED);
+		pcache_pks_scope_end(&pks_scope);
+	}
 	if (ip->i_nlink <= 0 && ip->i_mode != 0 && !UFS_RDONLY(ip) &&
 	    (vp->v_iflag & VI_OWEINACT) == 0) {
 #ifdef QUOTA

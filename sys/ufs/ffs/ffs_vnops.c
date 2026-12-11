@@ -89,6 +89,7 @@
 #include <vm/vm_object.h>
 #include <vm/vm_page.h>
 #include <vm/vm_pager.h>
+#include <vm/pcache_pks.h>
 #include <vm/vnode_pager.h>
 
 #include <ufs/ufs/extattr.h>
@@ -982,9 +983,14 @@ ffs_write(
 			error = vn_io_fault_uiomove((char *)bp->b_data +
 			    blkoffset, (int)xfersize, uio);
 		} else {
+			struct pcache_pks_scope pks_scope;
+
+			pcache_pks_scope_begin_vnode(&pks_scope, vp,
+			    PKS_SITE_BUFFERED_WRITE);
 			error = vn_io_fault_pgmove(bp->b_pages,
 			    blkoffset + (bp->b_offset & PAGE_MASK),
 			    (int)xfersize, uio);
+			pcache_pks_scope_end(&pks_scope);
 		}
 		/*
 		 * If the buffer is not already filled and we encounter an
