@@ -32,6 +32,16 @@ int pcache_pks_enabled_cfg = 1;
 SYSCTL_INT(_vm_pcache_pks, OID_AUTO, enabled, CTLFLAG_RDTUN,
     &pcache_pks_enabled_cfg, 0, "Enable PKS page-cache protection at boot");
 
+int pcache_pks_max_mb = 0;
+SYSCTL_INT(_vm_pcache_pks, OID_AUTO, max_mb, CTLFLAG_RWTUN,
+    &pcache_pks_max_mb, 0,
+    "Maximum PKS pool size in MiB (0 = automatic)");
+
+int pcache_pks_reclaim_watermark = 8;
+SYSCTL_INT(_vm_pcache_pks, OID_AUTO, reclaim_watermark, CTLFLAG_RWTUN,
+    &pcache_pks_reclaim_watermark, 0,
+    "Cached empty 2 MiB blocks retained per domain before release");
+
 int pcache_pks_fault_action = PKS_ACTION_KILL;
 SYSCTL_INT(_vm_pcache_pks, OID_AUTO, fault_action, CTLFLAG_RWTUN,
     &pcache_pks_fault_action, 0,
@@ -44,6 +54,11 @@ counter_u64_t pcache_pks_cnt_fault_reads;
 counter_u64_t pcache_pks_cnt_fault_writes;
 counter_u64_t pcache_pks_cnt_fault_fill_aborts;
 counter_u64_t pcache_pks_cnt_fault_kills;
+counter_u64_t pcache_pks_cnt_pool_allocs;
+counter_u64_t pcache_pks_cnt_pool_frees;
+counter_u64_t pcache_pks_cnt_pool_blocks_alloc;
+counter_u64_t pcache_pks_cnt_pool_blocks_free;
+counter_u64_t pcache_pks_cnt_pool_shrinks;
 counter_u64_t pcache_pks_cnt_sites[PKS_SITE_MAX];
 
 SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, faults, CTLFLAG_RD,
@@ -56,6 +71,16 @@ SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, fault_fill_aborts, CTLFLAG_RD
     &pcache_pks_cnt_fault_fill_aborts, "Write faults aborted during bio fill");
 SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, fault_kills, CTLFLAG_RD,
     &pcache_pks_cnt_fault_kills, "Processes signaled due to stray PKS writes");
+SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, pool_allocs, CTLFLAG_RD,
+    &pcache_pks_cnt_pool_allocs, "Pages allocated from PKS pool");
+SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, pool_frees, CTLFLAG_RD,
+    &pcache_pks_cnt_pool_frees, "Pages returned to PKS pool");
+SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, pool_blocks_alloc, CTLFLAG_RD,
+    &pcache_pks_cnt_pool_blocks_alloc, "2 MiB blocks ingested into PKS pool");
+SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, pool_blocks_free, CTLFLAG_RD,
+    &pcache_pks_cnt_pool_blocks_free, "2 MiB blocks released from PKS pool");
+SYSCTL_COUNTER_U64(_vm_pcache_pks_stats, OID_AUTO, pool_shrinks, CTLFLAG_RD,
+    &pcache_pks_cnt_pool_shrinks, "PKS pool shrink invocations");
 
 static const char *const site_names[PKS_SITE_MAX] = {
 	[PKS_SITE_NONE]			= "none",
@@ -93,24 +118,6 @@ pcache_pks_vnode(struct vnode *vp)
 	    (vp->v_mount->mnt_kern_flag & MNTK_PKS_PAGECACHE) != 0);
 }
 
-vm_page_t
-pcache_pks_alloc_page(vm_object_t obj __unused, vm_pindex_t pindex __unused,
-    int domain __unused, int req __unused)
-{
-	return (NULL);
-}
-
-void
-pcache_pks_free_page(vm_page_t m __unused)
-{
-}
-
-bool
-pcache_pks_grow_for_fault(vm_object_t obj __unused)
-{
-	return (false);
-}
-
 static void
 pcache_pks_init(void *dummy __unused)
 {
@@ -121,6 +128,11 @@ pcache_pks_init(void *dummy __unused)
 	pcache_pks_cnt_fault_writes = counter_u64_alloc(M_WAITOK);
 	pcache_pks_cnt_fault_fill_aborts = counter_u64_alloc(M_WAITOK);
 	pcache_pks_cnt_fault_kills = counter_u64_alloc(M_WAITOK);
+	pcache_pks_cnt_pool_allocs = counter_u64_alloc(M_WAITOK);
+	pcache_pks_cnt_pool_frees = counter_u64_alloc(M_WAITOK);
+	pcache_pks_cnt_pool_blocks_alloc = counter_u64_alloc(M_WAITOK);
+	pcache_pks_cnt_pool_blocks_free = counter_u64_alloc(M_WAITOK);
+	pcache_pks_cnt_pool_shrinks = counter_u64_alloc(M_WAITOK);
 	for (i = 0; i < PKS_SITE_MAX; i++)
 		pcache_pks_cnt_sites[i] = counter_u64_alloc(M_WAITOK);
 
@@ -139,9 +151,17 @@ pcache_pks_init(void *dummy __unused)
 		return;
 	}
 
-	atomic_store_rel_8((volatile uint8_t *)&pcache_pks_ready, 1);
+	error = pcache_pks_pool_init();
+	if (error != 0) {
+		printf("pcache_pks: pool init failed (%d)\n", error);
+		pcache_pks_alias_exit();
+		pmap_pks_alias_exit();
+		return;
+	}
+
 	pcache_pks_debug_init();
-	printf("pcache_pks: enabled (WAL delta=%#lx)\n",
-	    (u_long)pcache_pks_alias_delta);
+	atomic_store_rel_8((volatile uint8_t *)&pcache_pks_ready, 1);
+	printf("pcache_pks: enabled (WAL delta=%#lx, block_map=%lu blocks)\n",
+	    (u_long)pcache_pks_alias_delta, pcache_pks_block_map_len);
 }
 SYSINIT(pcache_pks, SI_SUB_SMP + 1, SI_ORDER_ANY, pcache_pks_init, NULL);

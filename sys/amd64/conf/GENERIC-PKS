@@ -1,0 +1,6 @@
+include GENERIC
+
+ident		GENERIC-PKS
+
+options		PCACHE_PKS
+options		PCACHE_PKS_DEBUG

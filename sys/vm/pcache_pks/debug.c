@@ -126,6 +126,7 @@ pcache_pks_sysctl_debug_status(SYSCTL_HANDLER_ARGS)
 	sbuf_printf(&sb, "dmap=[%#lx, %#lx) delta=%#lx block_map_len=%lu\n",
 	    (u_long)pcache_pks_dmap_low, (u_long)pcache_pks_dmap_high,
 	    (u_long)pcache_pks_alias_delta, pcache_pks_block_map_len);
+	pcache_pks_pool_debug_dump(&sb);
 	error = sbuf_finish(&sb);
 	sbuf_delete(&sb);
 	return (error);
@@ -134,6 +135,23 @@ SYSCTL_PROC(_vm_pcache_pks_debug, OID_AUTO, status,
     CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE, NULL, 0,
     pcache_pks_sysctl_debug_status, "A",
     "Dump PKS page-cache runtime and pool status");
+
+static int
+pcache_pks_sysctl_debug_blocks(SYSCTL_HANDLER_ARGS)
+{
+	struct sbuf sb;
+	int error;
+
+	sbuf_new_for_sysctl(&sb, NULL, 2048, req);
+	pcache_pks_pool_blocks_dump(&sb);
+	error = sbuf_finish(&sb);
+	sbuf_delete(&sb);
+	return (error);
+}
+SYSCTL_PROC(_vm_pcache_pks_debug, OID_AUTO, blocks,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE, NULL, 0,
+    pcache_pks_sysctl_debug_blocks, "A",
+    "Dump PKS page-cache 2 MiB pool block allocation list");
 
 void
 pcache_pks_debug_init(void)
