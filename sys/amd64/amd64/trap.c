@@ -47,6 +47,7 @@
 #include "opt_hwpmc_hooks.h"
 #include "opt_isa.h"
 #include "opt_kdb.h"
+#include "opt_pcache_pks.h"
 
 #include <sys/param.h>
 #include <sys/asan.h>
@@ -90,6 +91,7 @@ PMC_SOFT_DEFINE( , , page_fault, write);
 #include <x86/mca.h>
 #include <machine/md_var.h>
 #include <machine/pcb.h>
+#include <machine/pks.h>
 #include <machine/smp.h>
 #include <machine/stack.h>
 #include <machine/trap.h>
@@ -810,6 +812,15 @@ trap_pfault(struct trapframe *frame, bool usermode, int *signo, int *ucode)
 	p = td->td_proc;
 	eva = frame->tf_addr;
 
+#ifdef PCACHE_PKS
+	if (!usermode && (frame->tf_err & PGEX_PK) != 0 &&
+	    eva > VM_MAXUSER_ADDRESS) {
+		if (pks_handle_key_fault(frame, eva))
+			return (0);
+		goto after_vmfault;
+	}
+#endif
+
 	if (__predict_false((td->td_pflags & TDP_NOFAULTING) != 0)) {
 		/*
 		 * Due to both processor errata and lazy TLB invalidation when
@@ -983,6 +994,8 @@ trap_diag(struct trapframe *frame, vm_offset_t eva, const char *type_str)
 			code & PGEX_SGX ? " SGX" : "",
 			code & PGEX_RSV ? "reserved bits in PTE" :
 			code & PGEX_P ? "protection violation" : "page not present");
+		if (!TRAPF_USERMODE(frame))
+			pks_show_regs(frame);
 	}
 	printf("instruction pointer	= %#hx:%#lx\n",
 	       frame->tf_cs, frame->tf_rip);

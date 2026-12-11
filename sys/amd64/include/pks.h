@@ -16,6 +16,9 @@
 
 struct trapframe;
 
+typedef bool (*pks_key_callback)(struct trapframe *frame, vm_offset_t address,
+    bool write);
+
 #ifdef PCACHE_PKS
 
 extern bool pks_enabled;
@@ -31,6 +34,8 @@ uint32_t pkey_update_pkval(uint32_t pkval, uint8_t pkey, uint32_t accessbits);
 uint8_t	pks_update_protection(uint8_t pkey, uint8_t protection);
 void	pks_update_exception(struct trapframe *frame, uint8_t pkey,
 	    uint8_t protection);
+bool	pks_handle_key_fault(struct trapframe *frame, vm_offset_t address);
+void	pks_show_regs(struct trapframe *frame);
 
 static __inline void
 pks_set_readwrite(uint8_t pkey)
@@ -76,6 +81,18 @@ pks_set_readwrite(uint8_t pkey __unused)
 
 static __inline void
 pks_set_noaccess(uint8_t pkey __unused)
+{
+}
+
+static __inline bool
+pks_handle_key_fault(struct trapframe *frame __unused,
+    vm_offset_t address __unused)
+{
+	return (false);
+}
+
+static __inline void
+pks_show_regs(struct trapframe *frame __unused)
 {
 }
 

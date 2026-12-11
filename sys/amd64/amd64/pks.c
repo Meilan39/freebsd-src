@@ -18,9 +18,17 @@
 #include <machine/md_var.h>
 #include <machine/pcb.h>
 #include <machine/pks.h>
+#include <machine/pmap.h>
 #include <machine/specialreg.h>
 
+#include <vm/vm.h>
+#include <vm/pmap.h>
+
 bool __read_frequently pks_enabled = false;
+
+static const pks_key_callback pks_key_callbacks[PKS_KEY_MAX] = {
+	[PKS_KEY_DEFAULT]	= NULL,
+};
 
 uint32_t
 pkey_update_pkval(uint32_t pkval, uint8_t pkey, uint32_t accessbits)
@@ -135,4 +143,33 @@ pks_update_exception(struct trapframe *frame, uint8_t pkey, uint8_t protection)
 
 	(void)__pks_update_protection(pkey, protection);
 	frame->tf_pkrs = pkey_update_pkval(frame->tf_pkrs, pkey, protection);
+}
+
+bool
+pks_handle_key_fault(struct trapframe *frame, vm_offset_t address)
+{
+	int pkey;
+	bool write;
+
+	if (!pks_enabled)
+		return (false);
+
+	if (!pmap_pks_lookup_leaf(address, NULL, &pkey, NULL))
+		return (false);
+
+	if (pkey < 0 || pkey >= PKS_KEY_MAX || pks_key_callbacks[pkey] == NULL)
+		return (false);
+
+	write = (frame->tf_err & PGEX_W) != 0;
+	return (pks_key_callbacks[pkey](frame, address, write));
+}
+
+void
+pks_show_regs(struct trapframe *frame)
+{
+	if (!pks_enabled)
+		return;
+
+	printf("PKRS			= 0x%08x (curpcb 0x%08x)\n",
+	    frame->tf_pkrs, curpcb != NULL ? curpcb->pcb_pkrs : 0);
 }

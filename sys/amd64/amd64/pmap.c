@@ -105,6 +105,7 @@
 
 #include "opt_ddb.h"
 #include "opt_kstack_pages.h"
+#include "opt_pcache_pks.h"
 #include "opt_pmap.h"
 #include "opt_vm.h"
 
@@ -162,6 +163,7 @@
 #include <machine/md_var.h>
 #include <machine/msan.h>
 #include <machine/pcb.h>
+#include <machine/pks.h>
 #include <machine/smp.h>
 #include <machine/specialreg.h>
 #include <machine/sysarch.h>
@@ -12368,3 +12370,70 @@ DB_SHOW_COMMAND(ptpages, pmap_ptpages)
 	}
 }
 #endif
+
+#ifdef PCACHE_PKS
+bool
+pmap_pks_lookup_leaf(vm_offset_t va, vm_paddr_t *pa, int *pkey, bool *writable)
+{
+	pml5_entry_t pml5e;
+	pml4_entry_t *pml4, pml4e;
+	pdp_entry_t *pdp, pdpe;
+	pd_entry_t *pd, pde;
+	pt_entry_t *pt, pte, leaf;
+	vm_paddr_t paddr;
+
+	if (la57) {
+		pml5e = *(volatile pml5_entry_t *)
+		    &kernel_pmap->pm_pmltop[pmap_pml5e_index(va)];
+		if ((pml5e & X86_PG_V) == 0)
+			return (false);
+		pml4 = (pml4_entry_t *)PHYS_TO_DMAP(pml5e & PG_FRAME);
+	} else {
+		pml4 = kernel_pmap->pm_pmltop;
+	}
+
+	pml4e = *(volatile pml4_entry_t *)&pml4[pmap_pml4e_index(va)];
+	if ((pml4e & X86_PG_V) == 0)
+		return (false);
+
+	pdp = (pdp_entry_t *)PHYS_TO_DMAP(pml4e & PG_FRAME);
+	pdpe = *(volatile pdp_entry_t *)&pdp[pmap_pdpe_index(va)];
+	if ((pdpe & X86_PG_V) == 0)
+		return (false);
+	if ((pdpe & X86_PG_PS) != 0) {
+		leaf = pdpe;
+		paddr = (pdpe & PG_FRAME & ~(pt_entry_t)PDPMASK) |
+		    (va & PDPMASK);
+		goto found;
+	}
+
+	pd = (pd_entry_t *)PHYS_TO_DMAP(pdpe & PG_FRAME);
+	pde = *(volatile pd_entry_t *)&pd[pmap_pde_index(va)];
+	if ((pde & X86_PG_V) == 0)
+		return (false);
+	if ((pde & X86_PG_PS) != 0) {
+		leaf = pde;
+		paddr = (pde & PG_FRAME & ~(pt_entry_t)PDRMASK) |
+		    (va & PDRMASK);
+		goto found;
+	}
+
+	pt = (pt_entry_t *)PHYS_TO_DMAP(pde & PG_FRAME);
+	pte = *(volatile pt_entry_t *)&pt[pmap_pte_index(va)];
+	if ((pte & X86_PG_V) == 0)
+		return (false);
+	leaf = pte;
+	paddr = (pte & PG_FRAME) | (va & PAGE_MASK);
+
+found:
+	if (pa != NULL)
+		*pa = paddr;
+	if (pkey != NULL)
+		*pkey = X86_PTE_PKEY(leaf);
+	if (writable != NULL)
+		*writable = (leaf & X86_PG_RW) != 0;
+	return (true);
+}
+#else /* !PCACHE_PKS */
+bool pmap_pks_lookup_leaf(vm_offset_t va __unused, vm_paddr_t *pa __unused, int *pkey __unused, bool *writable __unused) { return (false); }
+#endif /* PCACHE_PKS */

@@ -445,6 +445,8 @@ vm_page_t pmap_page_alloc_below_4g(bool zeroed);
 #if defined(KASAN) || defined(KMSAN)
 void	pmap_san_enter(vm_offset_t);
 #endif
+bool	pmap_pks_lookup_leaf(vm_offset_t va, vm_paddr_t *pa, int *pkey,
+	    bool *writable);
 
 /*
  * Returns a pointer to a set of CPUs on which the pmap is currently active.
