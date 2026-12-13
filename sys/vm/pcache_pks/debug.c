@@ -18,7 +18,6 @@
 
 #include <machine/pcb.h>
 #include <machine/pks.h>
-#include <machine/pmap.h>
 
 #include <vm/vm.h>
 #include <vm/pmap.h>

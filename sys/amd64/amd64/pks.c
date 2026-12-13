@@ -18,7 +18,6 @@
 #include <machine/md_var.h>
 #include <machine/pcb.h>
 #include <machine/pks.h>
-#include <machine/pmap.h>
 #include <machine/specialreg.h>
 
 #include <vm/vm.h>

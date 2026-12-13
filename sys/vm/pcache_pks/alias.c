@@ -10,8 +10,6 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 
-#include <machine/pmap.h>
-
 #include <vm/vm.h>
 #include <vm/pmap.h>
 #include <vm/pcache_pks.h>

@@ -25,7 +25,6 @@
 #include <machine/frame.h>
 #include <machine/pcb.h>
 #include <machine/pks.h>
-#include <machine/pmap.h>
 #include <machine/psl.h>
 
 #include <vm/vm.h>
