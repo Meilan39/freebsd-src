@@ -94,12 +94,12 @@ amd64/amd64/sys_machdep.c	standard
 amd64/amd64/trap.c		standard
 amd64/amd64/uio_machdep.c	standard
 amd64/amd64/vm_machdep.c	standard
-vm/pcache_pks/core.c		optional	pcache_pks
-vm/pcache_pks/alias.c		optional	pcache_pks
-vm/pcache_pks/scope.c		optional	pcache_pks
-vm/pcache_pks/fault.c		optional	pcache_pks
-vm/pcache_pks/pool.c		optional	pcache_pks
-vm/pcache_pks/debug.c		optional	pcache_pks pcache_pks_debug
+vm/pcache_pks/pcache_pks_core.c		optional	pcache_pks
+vm/pcache_pks/pcache_pks_alias.c	optional	pcache_pks
+vm/pcache_pks/pcache_pks_scope.c	optional	pcache_pks
+vm/pcache_pks/pcache_pks_fault.c	optional	pcache_pks
+vm/pcache_pks/pcache_pks_pool.c		optional	pcache_pks
+vm/pcache_pks/pcache_pks_debug.c	optional	pcache_pks pcache_pks_debug
 amd64/pci/pci_cfgreg.c		optional	pci
 cddl/dev/dtrace/amd64/dtrace_asm.S			optional dtrace compile-with "${DTRACE_S}"
 cddl/dev/dtrace/amd64/dtrace_subr.c			optional dtrace compile-with "${DTRACE_C}"
