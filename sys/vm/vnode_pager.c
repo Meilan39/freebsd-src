@@ -177,11 +177,6 @@ vnode_create_vobject_any(struct vnode *vp, off_t isize, struct thread *td)
 	VM_OBJECT_RUNLOCK(object);
 	if (last)
 		vrele(vp);
-	else if (pcache_pks_vnode(vp)) {
-		VM_OBJECT_WLOCK(object);
-		vm_object_set_flag(object, OBJ_PKS_PROTECTED);
-		VM_OBJECT_WUNLOCK(object);
-	}
 
 	VNASSERT(vp->v_object != NULL, vp, ("%s: NULL object", __func__));
 
@@ -288,6 +283,11 @@ retry:
 		if ((vp->v_vflag & VV_VMSIZEVNLOCK) != 0) {
 			VM_OBJECT_WLOCK(object);
 			vm_object_set_flag(object, OBJ_SIZEVNLOCK);
+			VM_OBJECT_WUNLOCK(object);
+		}
+		if (vp->v_type == VREG && pcache_pks_vnode(vp)) {
+			VM_OBJECT_WLOCK(object);
+			vm_object_set_flag(object, OBJ_PKS_PROTECTED);
 			VM_OBJECT_WUNLOCK(object);
 		}
 		VI_LOCK(vp);
