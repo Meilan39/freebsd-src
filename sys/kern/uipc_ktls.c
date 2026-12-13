@@ -29,6 +29,7 @@
 #include "opt_inet.h"
 #include "opt_inet6.h"
 #include "opt_kern_tls.h"
+#include "opt_pcache_pks.h"
 #include "opt_ratelimit.h"
 #include "opt_rss.h"
 
@@ -2442,6 +2443,7 @@ ktls_mbuf_crypto_state(struct mbuf *mb)
 	seen_encrypted = false;
 
 	for (; mb != NULL; mb = mb->m_next) {
+#ifndef PCACHE_PKS_EVAL_KTLS
 		if ((mb->m_flags & M_EXTPG) != 0 &&
 		    (mb->m_epg_flags & EPG_FLAG_ANON) == 0)
 			return (KTLS_MBUF_CRYPTO_ST_SHAREDMBUF);
@@ -2449,6 +2451,7 @@ ktls_mbuf_crypto_state(struct mbuf *mb)
 		    mb->m_ext.ext_type == EXT_SFBUF &&
 		    (mb->m_ext.ext_flags & EXT_FLAG_SFBUF_ANON) == 0)
 			return (KTLS_MBUF_CRYPTO_ST_SHAREDMBUF);
+#endif
 
 		if (mb->m_flags & M_DECRYPTED)
 			seen_decrypted = true;
