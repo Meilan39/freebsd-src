@@ -227,6 +227,7 @@ copy_thread(struct thread *td1, struct thread *td2)
 		 */
 		td2->td_frame->tf_rflags &= ~PSL_T;
 	}
+	td2->td_frame->tf_pkrs = PKS_INIT_VALUE;
 }
 
 /*
@@ -415,6 +416,7 @@ cpu_thread_alloc(struct thread *td)
 	pcb->pcb_pks_scope_depth = 0;
 	pcb->pcb_pks_last_site = 0;
 	pcb->pcb_pks_last_ip = 0;
+	td->td_frame->tf_pkrs = PKS_INIT_VALUE;
 	if (use_xsave) {
 		xhdr = (struct xstate_hdr *)(pcb->pcb_save + 1);
 		bzero(xhdr, sizeof(*xhdr));

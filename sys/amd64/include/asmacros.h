@@ -222,7 +222,14 @@ X\vec_name:
 	movq	PCPU(CURPCB),%rdi
 	testq	%rdi,%rdi
 	jz	99f
+	testb	$SEL_RPL_MASK,TF_CS(%rsp)
+	jz	97f
+	movl	$PKS_INIT_VALUE,%eax
+	jmp	96f
+97:
 	movl	TF_PKRS(%rsp),%eax
+	andl	$~PKEY_ACCESS_MASK,%eax
+96:
 	movl	%eax,PCB_PKRS(%rdi)
 	cmpl	PCPU(PKRS),%eax
 	je	99f
