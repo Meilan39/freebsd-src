@@ -85,6 +85,7 @@
 #include <machine/frame.h>
 #include <machine/md_var.h>
 #include <machine/pcb.h>
+#include <machine/pks_keys.h>
 #include <machine/proc.h>
 #include <machine/sigframe.h>
 #include <machine/specialreg.h>
@@ -353,7 +354,22 @@ sys_sigreturn(struct thread *td, struct sigreturn_args *uap)
 		    p->p_pid, td->td_name, ret);
 		return (ret);
 	}
-	bcopy(&ucp->uc_mcontext.mc_rdi, regs, sizeof(*regs));
+	_Static_assert(offsetof(mcontext_t, mc_err) -
+	    offsetof(mcontext_t, mc_rdi) ==
+	    offsetof(struct trapframe, tf_pkrs),
+	    "mcontext_t/trapframe pre-tf_pkrs layout mismatch");
+	_Static_assert(offsetof(mcontext_t, mc_len) -
+	    offsetof(mcontext_t, mc_err) ==
+	    sizeof(struct trapframe) - offsetof(struct trapframe, tf_err),
+	    "mcontext_t/trapframe hardware frame layout mismatch");
+	bcopy(&ucp->uc_mcontext.mc_rdi, regs,
+	    offsetof(struct trapframe, tf_pkrs));
+	regs->tf_pkrs = PKS_INIT_VALUE;
+	regs->tf_pks_pad[0] = 0;
+	regs->tf_pks_pad[1] = 0;
+	regs->tf_pks_pad[2] = 0;
+	bcopy(&ucp->uc_mcontext.mc_err, &regs->tf_err,
+	    sizeof(*regs) - offsetof(struct trapframe, tf_err));
 	update_pcb_bases(pcb);
 	pcb->pcb_fsbase = ucp->uc_mcontext.mc_fsbase;
 	pcb->pcb_gsbase = ucp->uc_mcontext.mc_gsbase;
@@ -439,6 +455,7 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 
 	saved_rflags = regs->tf_rflags & PSL_T;
 	bzero((char *)regs, sizeof(struct trapframe));
+	regs->tf_pkrs = PKS_INIT_VALUE;
 	regs->tf_rip = imgp->entry_addr;
 	regs->tf_rsp = ((stack - 8) & ~0xFul) + 8;
 	regs->tf_rdi = stack;		/* argv */
